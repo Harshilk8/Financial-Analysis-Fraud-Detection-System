@@ -1,38 +1,52 @@
 import streamlit as st
 import hashlib
-import json
-import os
+from sqlalchemy.orm import Session
+from models import User, get_db
+from sqlalchemy.exc import IntegrityError
+
+def get_current_db():
+    """Get database session"""
+    for db in get_db():
+        return db
 
 def initialize_auth():
-    """Initialize authentication storage"""
-    if 'users' not in st.session_state:
-        if os.path.exists('users.json'):
-            with open('users.json', 'r') as f:
-                st.session_state.users = json.load(f)
-        else:
-            st.session_state.users = {}
-
-def save_users():
-    """Save users to file"""
-    with open('users.json', 'w') as f:
-        json.dump(st.session_state.users, f)
+    """Initialize authentication - no longer needed with database"""
+    pass
 
 def hash_password(password):
     """Hash password using SHA-256"""
     return hashlib.sha256(password.encode()).hexdigest()
 
 def create_user(username, password):
-    """Create a new user"""
-    if username in st.session_state.users:
+    """Create a new user in the database"""
+    db = get_current_db()
+    hashed_password = hash_password(password)
+
+    user = User(
+        username=username,
+        password_hash=hashed_password
+    )
+
+    try:
+        db.add(user)
+        db.commit()
+        return True
+    except IntegrityError:
+        db.rollback()
         return False
-    
-    st.session_state.users[username] = hash_password(password)
-    save_users()
-    return True
 
 def check_password(username, password):
-    """Verify user credentials"""
-    if username not in st.session_state.users:
+    """Verify user credentials against database"""
+    db = get_current_db()
+    user = db.query(User).filter(User.username == username).first()
+
+    if not user:
         return False
-    
-    return st.session_state.users[username] == hash_password(password)
+
+    return user.password_hash == hash_password(password)
+
+def get_user_id(username):
+    """Get user ID from username"""
+    db = get_current_db()
+    user = db.query(User).filter(User.username == username).first()
+    return user.id if user else None
