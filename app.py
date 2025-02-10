@@ -1,90 +1,171 @@
-          ])
+import os
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import json
+from utils import get_user_id, save_transactions, get_user_transactions, load_training_data, generate_analysis_report, generate_model_performance_report, show_success, show_error
 
-                            # Get fraud probabilities
-                            fraud_probs = st.session_state.model.predict(features)
-                            df['Fraud Probability'] = fraud_probs
-                            df['is_fraud'] = fraud_probs > 0.5
 
-                            # Save to database
-                            user_id = get_user_id(st.session_state.username)
-                            save_transactions(df, user_id, fraud_probs)
+def main():
+    st.set_page_config(page_title="Credit Fraud Shield", page_icon="💳", layout="wide")
 
-                            # Display statistics in a modern card layout
-                            st.markdown("### 📈 Transaction Overview")
-                            cols = st.columns(3)
-                            with cols[0]:
-                                st.metric("Total Transactions 📊", len(df))
-                            with cols[1]:
-                                fraud_count = len(df[df['is_fraud']])
-                                st.metric("Fraudulent Transactions 🚨", fraud_count)
-                            with cols[2]:
-                                fraud_percentage = (fraud_count / len(df)) * 100
-                                st.metric("Fraud Percentage ⚠️", f"{fraud_percentage:.2f}%")
+    # Authentication
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
 
-                            # Enhanced visualizations
-                            st.markdown("### 📊 Transaction Analysis")
+    if "username" not in st.session_state:
+        st.session_state.username = ""
 
-                            # Amount Distribution with modern styling
-                            fig1 = px.histogram(df, x="Amount", color="is_fraud",
-                                                 color_discrete_map={False: "#4B8BFF", True: "#FF4B4B"},
-                                                 labels={"is_fraud": "Fraud Status"},
-                                                 title="Distribution of Transaction Amounts")
-                            fig1.update_layout(
-                                plot_bgcolor='white',
-                                paper_bgcolor='white',
-                                title_font_size=20
+    if "model" not in st.session_state:
+        from model import FraudDetectionModel
+        st.session_state.model = FraudDetectionModel()
+
+    # Login/Register page
+    if not st.session_state.authenticated:
+        st.title("Credit Fraud Shield 🛡️")
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+
+        if st.button("Login"):
+            # Replace with actual authentication logic
+            if username == "user" and password == "password":
+                st.session_state.authenticated = True
+                st.session_state.username = username
+                st.success(f"Welcome, {username}!")
+                st.experimental_rerun()
+            else:
+                st.error("Invalid credentials")
+
+        st.markdown("""---""")
+        st.subheader("New User? Register Here")
+        new_username = st.text_input("New Username")
+        new_password = st.text_input("New Password", type="password")
+
+        if st.button("Register"):
+            # Replace with actual registration logic
+            if new_username and new_password:
+                st.success(f"User {new_username} registered successfully!")
+                st.experimental_rerun()
+            else:
+                st.error("Please enter a username and password")
+
+
+    # Main app
+    else:
+        st.title("Credit Fraud Shield 🛡️")
+        st.subheader(f"Welcome, {st.session_state.username}!")
+
+        tabs = st.tabs(["Real-time Analysis", "Transaction History", "Model Insights"])
+
+        with tabs[0]:
+            st.markdown("### 💸 Real-time Transaction Analysis")
+            uploaded_file = st.file_uploader("Upload transaction data (CSV)", type="csv")
+
+            if uploaded_file is not None:
+                try:
+                    df = pd.read_csv(uploaded_file)
+
+                    # Data preprocessing
+                    df['Time'] = pd.to_datetime(df['Time'], unit='s')
+                    df['Amount'] = pd.to_numeric(df['Amount'])
+
+                    # Feature engineering (example)
+                    df['Hour'] = df['Time'].dt.hour
+                    df['Weekday'] = df['Time'].dt.dayofweek
+
+                    # Select relevant features
+                    features = df[['Amount', 'Hour', 'Weekday']]
+
+                    #Handle potential errors in the model
+                    try:
+                        # Get fraud probabilities
+                        fraud_probs = st.session_state.model.predict(features)
+                    except Exception as e:
+                        show_error(f"Error during prediction: {str(e)}. Please check if your model is trained properly.")
+                        return
+                    df['Fraud Probability'] = fraud_probs
+                    df['is_fraud'] = fraud_probs > 0.5
+
+                    # Save to database
+                    user_id = get_user_id(st.session_state.username)
+                    save_transactions(df, user_id, fraud_probs)
+
+                    # Display statistics in a modern card layout
+                    st.markdown("### 📈 Transaction Overview")
+                    cols = st.columns(3)
+                    with cols[0]:
+                        st.metric("Total Transactions 📊", len(df))
+                    with cols[1]:
+                        fraud_count = len(df[df['is_fraud']])
+                        st.metric("Fraudulent Transactions 🚨", fraud_count)
+                    with cols[2]:
+                        fraud_percentage = (fraud_count / len(df)) * 100
+                        st.metric("Fraud Percentage ⚠️", f"{fraud_percentage:.2f}%")
+
+                    # Enhanced visualizations
+                    st.markdown("### 📊 Transaction Analysis")
+
+                    # Amount Distribution with modern styling
+                    fig1 = px.histogram(df, x="Amount", color="is_fraud",
+                                         color_discrete_map={False: "#4B8BFF", True: "#FF4B4B"},
+                                         labels={"is_fraud": "Fraud Status"},
+                                         title="Distribution of Transaction Amounts")
+                    fig1.update_layout(
+                        plot_bgcolor='white',
+                        paper_bgcolor='white',
+                        title_font_size=20
+                    )
+                    st.plotly_chart(fig1, use_container_width=True)
+
+                    # Fraud Probability Distribution
+                    fig2 = px.histogram(df, x="Fraud Probability",
+                                         title="Distribution of Fraud Probabilities",
+                                         color_discrete_sequence=["#4B8BFF"])
+                    fig2.update_layout(
+                        plot_bgcolor='white',
+                        paper_bgcolor='white',
+                        title_font_size=20
+                    )
+                    st.plotly_chart(fig2, use_container_width=True)
+
+                    # Display fraudulent transactions in a modern table
+                    if fraud_count > 0:
+                        st.markdown("### 🚨 Fraudulent Transactions")
+                        fraud_df = df[df['is_fraud']].sort_values(
+                            by='Fraud Probability', ascending=False
+                        )
+                        st.dataframe(
+                            fraud_df[['Time', 'Amount', 'Fraud Probability']],
+                            use_container_width=True,
+                            hide_index=True
+                        )
+                    else:
+                        st.success("✅ No fraudulent transactions detected!")
+
+                    # Add export functionality
+                    st.markdown("### 📥 Export Analysis")
+                    if st.button("Download Analysis Report", key="export_analysis"):
+                        try:
+                            # Generate report
+                            report_data, filename = generate_analysis_report(
+                                df, fraud_probs, st.session_state.username
                             )
-                            st.plotly_chart(fig1, use_container_width=True)
 
-                            # Fraud Probability Distribution
-                            fig2 = px.histogram(df, x="Fraud Probability",
-                                                 title="Distribution of Fraud Probabilities",
-                                                 color_discrete_sequence=["#4B8BFF"])
-                            fig2.update_layout(
-                                plot_bgcolor='white',
-                                paper_bgcolor='white',
-                                title_font_size=20
+                            # Convert to JSON string
+                            json_str = json.dumps(report_data, indent=2)
+
+                            # Create download button
+                            st.download_button(
+                                label="📥 Download JSON Report",
+                                data=json_str,
+                                file_name=filename,
+                                mime="application/json",
+                                key="download_analysis"
                             )
-                            st.plotly_chart(fig2, use_container_width=True)
 
-                            # Display fraudulent transactions in a modern table
-                            if fraud_count > 0:
-                                st.markdown("### 🚨 Fraudulent Transactions")
-                                fraud_df = df[df['is_fraud']].sort_values(
-                                    by='Fraud Probability', ascending=False
-                                )
-                                st.dataframe(
-                                    fraud_df[['Time', 'Amount', 'Fraud Probability']],
-                                    use_container_width=True,
-                                    hide_index=True
-                                )
-                            else:
-                                st.success("✅ No fraudulent transactions detected!")
-
-                            # Add export functionality
-                            st.markdown("### 📥 Export Analysis")
-                            if st.button("Download Analysis Report", key="export_analysis"):
-                                try:
-                                    # Generate report
-                                    report_data, filename = generate_analysis_report(
-                                        df, fraud_probs, st.session_state.username
-                                    )
-
-                                    # Convert to JSON string
-                                    json_str = json.dumps(report_data, indent=2)
-
-                                    # Create download button
-                                    st.download_button(
-                                        label="📥 Download JSON Report",
-                                        data=json_str,
-                                        file_name=filename,
-                                        mime="application/json",
-                                        key="download_analysis"
-                                    )
-
-                                    show_success("Report generated successfully! Click the button above to download.")
-                                except Exception as e:
-                                    show_error(f"Error generating report: {str(e)}")
+                            show_success("Report generated successfully! Click the button above to download.")
+                        except Exception as e:
+                            show_error(f"Error generating report: {str(e)}")
 
                 except Exception as e:
                     show_error(f"Error processing file: {str(e)}")
@@ -232,8 +313,6 @@
 
     if not st.session_state.authenticated:
         st.info("🔒 Please login or register to use the fraud detection system.")
-
-import os
 
 if __name__ == "__main__":
     main()
