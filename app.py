@@ -86,6 +86,43 @@ def main():
         .stTextInput>div>div>input {
             border-radius: 5px;
         }
+        .dropdown {
+            position: relative;
+            display: inline-block;
+        }
+        .dropbtn {
+            background-color: transparent;
+            border: none;
+            cursor: pointer;
+            font-size: 1.2rem;
+        }
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            right: 0;
+            background-color: #f9f9f9;
+            min-width: 160px;
+            box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2);
+            z-index: 1;
+            border-radius: 5px;
+        }
+        .dropdown-content button {
+            color: black;
+            padding: 12px 16px;
+            text-decoration: none;
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: none;
+            background: none;
+            cursor: pointer;
+        }
+        .dropdown:hover .dropdown-content {
+            display: block;
+        }
+        .dropdown-content button:hover {
+            background-color: #f1f1f1;
+        }
         .title-container {
             background-color: #FF4B4B;
             padding: 2rem 0;
@@ -165,9 +202,27 @@ def main():
         st.markdown('</div>', unsafe_allow_html=True)
 
     else:
-        with st.sidebar:
-            st.markdown(f"### 👋 Welcome, {st.session_state.username}!")
-            if st.button("Logout 🚪", key="logout_button"):
+        # Navigation bar
+        nav_col1, nav_col2, nav_col3 = st.columns([1, 3, 1])
+        with nav_col3:
+            st.markdown(
+                f"""
+                <div style="display: flex; justify-content: flex-end; align-items: center; padding: 1rem;">
+                    <span style="margin-right: 1rem;">{st.session_state.username}</span>
+                    <div class="dropdown">
+                        <button class="dropbtn">⚙️</button>
+                        <div class="dropdown-content">
+                            <button onclick="document.dispatchEvent(new CustomEvent('user-settings'))">Settings</button>
+                            <button onclick="document.dispatchEvent(new CustomEvent('logout'))">Logout</button>
+                        </div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+            
+            # Handle logout via button click
+            if st.button("Logout", key="logout_button", style="display: none;"):
                 st.session_state.authenticated = False
                 st.session_state.username = None
                 st.rerun()
