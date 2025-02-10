@@ -233,5 +233,7 @@
     if not st.session_state.authenticated:
         st.info("🔒 Please login or register to use the fraud detection system.")
 
+import os
+
 if __name__ == "__main__":
     main()
