@@ -64,10 +64,17 @@ def main():
         st.subheader("New User? Register Here")
         new_email = st.text_input("Email", key="register_email")
         new_password = st.text_input("New Password", type="password", key="register_password")
-        if st.button("Register", key="register_btn", use_container_width=True):
-            if create_user(new_email, new_password):
-                st.success(f"User registered successfully! Please login.")
-                st.rerun()
+        col1, col2 = st.columns([3,1])
+        with col1:
+            if st.button("Register", key="register_btn", use_container_width=True):
+                if create_user(new_email, new_password):
+                    st.success("✅ Registration successful!")
+                    st.markdown("""
+                    ### Welcome to Credit Fraud Shield! 
+                    Your account has been created successfully. Please login with your credentials to get started.
+                    """)
+                    if st.button("Go to Login", key="goto_login"):
+                        st.rerun()
 
 
     # Main app
