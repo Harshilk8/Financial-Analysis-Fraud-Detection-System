@@ -221,8 +221,8 @@ def main():
                 unsafe_allow_html=True
             )
             
-            # Handle logout via button click
-            if st.button("Logout", key="logout_button", style="display: none;"):
+            # Handle logout via javascript event
+            if st.button("Logout", key="logout_button", type="secondary"):
                 st.session_state.authenticated = False
                 st.session_state.username = None
                 st.rerun()
