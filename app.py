@@ -25,7 +25,8 @@ def main():
         <style>
             #MainMenu {visibility: hidden;}
             footer {visibility: hidden;}
-            .stDeployButton {display: none;}
+            .stDeployButton {display: none !important;}
+            button[kind="secondary"] {display: none !important;}
         </style>
     """
     st.markdown(hide_streamlit_style, unsafe_allow_html=True)
