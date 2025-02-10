@@ -10,7 +10,25 @@ from utils import get_user_id, save_transactions, get_user_transactions, load_tr
 
 
 def main():
-    st.set_page_config(page_title="Credit Fraud Shield", page_icon="💳", layout="wide")
+    st.set_page_config(
+        page_title="Credit Fraud Shield", 
+        page_icon="💳", 
+        layout="wide",
+        menu_items={
+            'Get Help': None,
+            'Report a bug': None,
+            'About': "Credit Fraud Shield 🛡️"
+        }
+    )
+    # Hide streamlit elements
+    hide_streamlit_style = """
+        <style>
+            #MainMenu {visibility: hidden;}
+            footer {visibility: hidden;}
+            .stDeployButton {display: none;}
+        </style>
+    """
+    st.markdown(hide_streamlit_style, unsafe_allow_html=True)
 
     # Authentication
     if "authenticated" not in st.session_state:
@@ -51,8 +69,18 @@ def main():
 
     # Main app
     else:
-        st.title("Credit Fraud Shield 🛡️")
-        st.subheader(f"Welcome, {st.session_state.username}!")
+        # Create columns for navbar
+        col1, col2, col3 = st.columns([6,3,1])
+        
+        with col1:
+            st.title("Credit Fraud Shield 🛡️")
+        with col2:
+            st.markdown(f"📧 {st.session_state.username}")
+        with col3:
+            if st.button("Logout"):
+                st.session_state.authenticated = False
+                st.session_state.username = ""
+                st.rerun()
 
         tabs = st.tabs(["Real-time Analysis", "Transaction History", "Model Insights"])
 
