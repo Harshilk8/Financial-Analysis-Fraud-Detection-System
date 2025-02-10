@@ -26,7 +26,8 @@ def main():
             #MainMenu {visibility: hidden;}
             footer {visibility: hidden;}
             .stDeployButton {display: none !important;}
-            button[kind="secondary"] {display: none !important;}
+            div[data-testid="stToolbar"] {display: none !important;}
+            .css-ch5dnh {display: none !important;}
         </style>
     """
     st.markdown(hide_streamlit_style, unsafe_allow_html=True)
@@ -45,10 +46,11 @@ def main():
     # Login/Register page
     if not st.session_state.authenticated:
         st.title("Credit Fraud Shield 🛡️")
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-
-        if st.button("Login"):
+        col1, col2 = st.columns([2,1])
+        with col1:
+            username = st.text_input("Username")
+            password = st.text_input("Password", type="password")
+            if st.button("Login", key="login_btn", use_container_width=True):
             if check_password(username, password):
                 st.session_state.authenticated = True
                 st.session_state.username = username
@@ -59,10 +61,9 @@ def main():
 
         st.markdown("""---""")
         st.subheader("New User? Register Here")
-        new_email = st.text_input("Email")
-        new_password = st.text_input("New Password", type="password")
-
-        if st.button("Register"):
+        new_email = st.text_input("Email", key="register_email")
+        new_password = st.text_input("New Password", type="password", key="register_password")
+        if st.button("Register", key="register_btn", use_container_width=True):
             if create_user(new_email, new_password):
                 st.success(f"User registered successfully! Please login.")
                 st.rerun()
