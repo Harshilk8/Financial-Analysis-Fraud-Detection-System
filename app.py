@@ -17,7 +17,7 @@ def save_transactions(df, user_id, fraud_probs):
             user_id=user_id,
             time=row['Time'],
             amount=row['Amount'],
-            is_fraud=(fraud_probs[idx] > 0.5)  # Convert probability to binary prediction
+            is_fraud=(fraud_probs[idx] > 0.5)
         )
         db.add(transaction)
     db.commit()
@@ -55,7 +55,6 @@ def generate_model_performance_report(metrics, feature_importance):
     filename = "model_performance_report.json"
     return report_data, filename
 
-
 def main():
     # Page configuration with custom CSS
     st.set_page_config(
@@ -65,11 +64,17 @@ def main():
         initial_sidebar_state="expanded"
     )
 
-    # Custom CSS
+    # Custom CSS with improved styling
     st.markdown("""
         <style>
         .main {
-            padding: 2rem;
+            padding: 0rem;
+        }
+        .block-container {
+            padding-top: 1rem;
+            padding-bottom: 0rem;
+            padding-left: 0rem;
+            padding-right: 0rem;
         }
         .stButton>button {
             width: 100%;
@@ -81,14 +86,26 @@ def main():
         .stTextInput>div>div>input {
             border-radius: 5px;
         }
-        h1 {
-            color: #FF4B4B;
-            font-weight: 700;
+        .title-container {
+            background-color: #FF4B4B;
+            padding: 2rem 0;
             margin-bottom: 2rem;
+            text-align: center;
         }
-        h2 {
-            font-weight: 600;
-            margin-top: 2rem;
+        .title-text {
+            color: white;
+            font-size: 3rem;
+            font-weight: 700;
+            margin: 0;
+            padding: 0;
+        }
+        .auth-container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem;
+            background-color: white;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
         }
         .stTabs [data-baseweb="tab-list"] {
             gap: 2rem;
@@ -109,48 +126,52 @@ def main():
 
     initialize_auth()
 
-    # Main title with icon
-    st.title("🛡️ Credit Card Fraud Detection System")
+    # Title with new styling
+    st.markdown("""
+        <div class="title-container">
+            <h1 class="title-text">🛡️ Credit Card Fraud Detection System</h1>
+        </div>
+    """, unsafe_allow_html=True)
 
-    # Authentication sidebar with improved styling
-    with st.sidebar:
-        st.markdown("## 🔐 Authentication")
-        if not st.session_state.authenticated:
-            tab1, tab2 = st.tabs(["🔑 Login", "📝 Register"])
+    # Authentication container
+    if not st.session_state.authenticated:
+        st.markdown('<div class="auth-container">', unsafe_allow_html=True)
+        tab1, tab2 = st.tabs(["🔑 Login", "📝 Register"])
 
-            with tab1:
-                login_email = st.text_input("Email", key="login_email")
-                login_password = st.text_input("Password", type="password", key="login_password")
-                if st.button("Login", key="login_button"):
-                    if check_password(login_email, login_password):
-                        st.session_state.authenticated = True
-                        st.session_state.username = login_email
-                        show_success("Successfully logged in! 🎉")
-                        st.rerun()
-                    else:
-                        show_error("Invalid credentials! 🚫")
+        with tab1:
+            login_email = st.text_input("Email", key="login_email")
+            login_password = st.text_input("Password", type="password", key="login_password")
+            if st.button("Login", key="login_button"):
+                if check_password(login_email, login_password):
+                    st.session_state.authenticated = True
+                    st.session_state.username = login_email
+                    show_success("Successfully logged in! 🎉")
+                    st.rerun()
+                else:
+                    show_error("Invalid credentials! 🚫")
 
-            with tab2:
-                reg_email = st.text_input("Email", key="reg_email")
-                reg_password = st.text_input("Password", type="password", key="reg_password", 
-                    help="Password must be at least 8 characters long")
-                reg_password_confirm = st.text_input("Confirm Password", type="password")
-                if st.button("Register", key="register_button"):
-                    if reg_password != reg_password_confirm:
-                        show_error("Passwords don't match! ❌")
-                    elif create_user(reg_email, reg_password):
-                        show_success("Registration successful! Please login. ✅")
-                    else:
-                        show_error("Please check the error message above and try again. ⚠️")
-        else:
+        with tab2:
+            reg_email = st.text_input("Email", key="reg_email")
+            reg_password = st.text_input("Password", type="password", key="reg_password",
+                help="Password must be at least 8 characters long")
+            reg_password_confirm = st.text_input("Confirm Password", type="password")
+            if st.button("Register", key="register_button"):
+                if reg_password != reg_password_confirm:
+                    show_error("Passwords don't match! ❌")
+                elif create_user(reg_email, reg_password):
+                    show_success("Registration successful! Please login. ✅")
+                else:
+                    show_error("Please check the error message above and try again. ⚠️")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    else:
+        with st.sidebar:
             st.markdown(f"### 👋 Welcome, {st.session_state.username}!")
             if st.button("Logout 🚪", key="logout_button"):
                 st.session_state.authenticated = False
                 st.session_state.username = None
                 st.rerun()
 
-    # Main content with improved styling
-    if st.session_state.authenticated:
         tabs = st.tabs(["📤 Upload Transactions", "📊 Transaction History", "🔍 Model Insights"])
 
         with tabs[0]:
@@ -403,7 +424,7 @@ def main():
             a greater likelihood of fraud. Transactions with a probability above 0.5 are flagged as fraudulent.
             """)
 
-    else:
+    if not st.session_state.authenticated:
         st.info("🔒 Please login or register to use the fraud detection system.")
 
 if __name__ == "__main__":
