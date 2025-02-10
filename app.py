@@ -4,7 +4,7 @@ import plotly.express as px
 import numpy as np
 from auth import check_password, create_user, initialize_auth, get_user_id
 from model.fraud_model import CreditCardFraudModel
-from utils import load_and_validate_csv, show_success, show_error
+from utils import load_and_validate_csv, show_success, show_error, load_training_data # Added load_training_data
 from models import Transaction, get_db
 from sqlalchemy import desc
 
@@ -170,9 +170,9 @@ def main():
 
                             # Amount Distribution with modern styling
                             fig1 = px.histogram(df, x="Amount", color="is_fraud",
-                                             color_discrete_map={False: "#4B8BFF", True: "#FF4B4B"},
-                                             labels={"is_fraud": "Fraud Status"},
-                                             title="Distribution of Transaction Amounts")
+                                                 color_discrete_map={False: "#4B8BFF", True: "#FF4B4B"},
+                                                 labels={"is_fraud": "Fraud Status"},
+                                                 title="Distribution of Transaction Amounts")
                             fig1.update_layout(
                                 plot_bgcolor='white',
                                 paper_bgcolor='white',
@@ -182,8 +182,8 @@ def main():
 
                             # Fraud Probability Distribution
                             fig2 = px.histogram(df, x="Fraud Probability",
-                                             title="Distribution of Fraud Probabilities",
-                                             color_discrete_sequence=["#4B8BFF"])
+                                                 title="Distribution of Fraud Probabilities",
+                                                 color_discrete_sequence=["#4B8BFF"])
                             fig2.update_layout(
                                 plot_bgcolor='white',
                                 paper_bgcolor='white',
@@ -228,9 +228,74 @@ def main():
         with tabs[2]:
             st.markdown("### 🎯 Model Insights")
 
+            # Add model training section
+            st.markdown("#### 🔄 Train Model")
+            st.markdown("""
+            Upload credit card transaction datasets to train the model with real data.
+            The CSV files should contain:
+            - 'Time': Transaction time
+            - 'Amount': Transaction amount
+            - 'Class': Binary label (0 for normal, 1 for fraud)
+            """)
+
+            training_files = st.file_uploader(
+                "Upload training data (CSV)",
+                type="csv",
+                accept_multiple_files=True,
+                key="training_files"
+            )
+
+            if training_files:
+                if st.button("Train Model", key="train_model"):
+                    try:
+                        with st.spinner("Loading and combining training data... 📊"):
+                            combined_df = load_training_data(training_files)
+
+                            if combined_df is not None:
+                                st.info(f"Loaded {len(combined_df)} transactions for training")
+
+                                # Train model and get metrics
+                                metrics = st.session_state.model.train_on_real_data(combined_df)
+
+                                # Display metrics in a modern layout
+                                st.markdown("#### 📈 Training Results")
+                                metric_cols = st.columns(4)
+
+                                with metric_cols[0]:
+                                    st.metric("Accuracy", f"{metrics['accuracy']:.2%}")
+                                with metric_cols[1]:
+                                    st.metric("Precision", f"{metrics['precision']:.2%}")
+                                with metric_cols[2]:
+                                    st.metric("Recall", f"{metrics['recall']:.2%}")
+                                with metric_cols[3]:
+                                    st.metric("F1 Score", f"{metrics['f1']:.2%}")
+
+                                # Display confusion matrix
+                                st.markdown("#### Confusion Matrix")
+                                conf_matrix = metrics['confusion_matrix']
+                                fig = px.imshow(
+                                    conf_matrix,
+                                    labels=dict(x="Predicted", y="Actual"),
+                                    x=['Normal', 'Fraud'],
+                                    y=['Normal', 'Fraud'],
+                                    color_continuous_scale="RdBu",
+                                    title="Confusion Matrix"
+                                )
+                                fig.update_layout(
+                                    plot_bgcolor='white',
+                                    paper_bgcolor='white'
+                                )
+                                st.plotly_chart(fig, use_container_width=True)
+
+                                show_success("✅ Model successfully trained on real data!")
+                            else:
+                                show_error("❌ No valid training data found in the uploaded files")
+                    except Exception as e:
+                        show_error(f"Error during training: {str(e)}")
+
             # Feature importance with modern styling
-            importance = st.session_state.model.get_feature_importance()
             st.markdown("#### Feature Importance")
+            importance = st.session_state.model.get_feature_importance()
             fig = px.bar(
                 x=list(importance.keys()),
                 y=list(importance.values()),
@@ -247,7 +312,7 @@ def main():
             # Model information with better formatting
             st.markdown("#### 🤖 Model Information")
             st.markdown("""
-            This fraud detection model uses a Random Forest Classifier trained on synthetic transaction data.
+            This fraud detection model uses a Random Forest Classifier trained on transaction data.
 
             The model considers the following features:
             - 💰 **Transaction Amount**: Value of the transaction
@@ -257,6 +322,7 @@ def main():
             The model assigns a probability score to each transaction, with higher scores indicating
             a greater likelihood of fraud. Transactions with a probability above 0.5 are flagged as fraudulent.
             """)
+
     else:
         st.info("🔒 Please login or register to use the fraud detection system.")
 
