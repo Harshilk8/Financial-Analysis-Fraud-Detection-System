@@ -130,3 +130,33 @@ def show_error(message):
 def show_warning(message):
     """Show warning message"""
     st.warning(message)
+
+def get_user_id(username):
+    """Get user ID from username"""
+    return username  # For simplicity, using username as ID
+
+def save_transactions(df, user_id, fraud_probs):
+    """Save transactions to database"""
+    from models import Transaction, SessionLocal
+    db = SessionLocal()
+    try:
+        for i, row in df.iterrows():
+            transaction = Transaction(
+                user_id=user_id,
+                time=float(row['Time'].timestamp()),
+                amount=float(row['Amount']),
+                is_fraud=bool(fraud_probs[i] > 0.5)
+            )
+            db.add(transaction)
+        db.commit()
+    finally:
+        db.close()
+
+def get_user_transactions(user_id):
+    """Get transactions for a user"""
+    from models import Transaction, SessionLocal
+    db = SessionLocal()
+    try:
+        return db.query(Transaction).filter(Transaction.user_id == user_id).all()
+    finally:
+        db.close()
