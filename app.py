@@ -51,9 +51,9 @@ def main():
             username = st.text_input("Username")
             password = st.text_input("Password", type="password")
             if st.button("Login", key="login_btn", use_container_width=True):
-            if check_password(username, password):
-                st.session_state.authenticated = True
-                st.session_state.username = username
+                if check_password(username, password):
+                    st.session_state.authenticated = True
+                    st.session_state.username = username
                 st.success(f"Welcome, {username}!")
                 st.rerun()
             else:
