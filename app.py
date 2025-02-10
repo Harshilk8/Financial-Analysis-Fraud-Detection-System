@@ -66,7 +66,7 @@ def main():
 
 # Configure Streamlit to run on localhost
 if not os.getenv('REPL_ID'):  # Check if not running on Replit
-    st.config.set_option('server.address', 'localhost')
+    st.config.set_option('server.address', '0.0.0.0')
     st.config.set_option('server.port', 8501)
 
     # Custom CSS with improved styling
