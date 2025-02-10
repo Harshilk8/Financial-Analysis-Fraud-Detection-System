@@ -2,10 +2,10 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import numpy as np
-import json # Added import statement
+import json
 from auth import check_password, create_user, initialize_auth, get_user_id
 from model.fraud_model import CreditCardFraudModel
-from utils import load_and_validate_csv, show_success, show_error, load_training_data # Added load_training_data
+from utils import load_and_validate_csv, show_success, show_error, load_training_data
 from models import Transaction, get_db
 from sqlalchemy import desc
 
@@ -119,28 +119,29 @@ def main():
             tab1, tab2 = st.tabs(["🔑 Login", "📝 Register"])
 
             with tab1:
-                login_username = st.text_input("Username", key="login_username")
+                login_email = st.text_input("Email", key="login_email")
                 login_password = st.text_input("Password", type="password", key="login_password")
                 if st.button("Login", key="login_button"):
-                    if check_password(login_username, login_password):
+                    if check_password(login_email, login_password):
                         st.session_state.authenticated = True
-                        st.session_state.username = login_username
+                        st.session_state.username = login_email
                         show_success("Successfully logged in! 🎉")
                         st.rerun()
                     else:
                         show_error("Invalid credentials! 🚫")
 
             with tab2:
-                reg_username = st.text_input("Username", key="reg_username")
-                reg_password = st.text_input("Password", type="password", key="reg_password")
+                reg_email = st.text_input("Email", key="reg_email")
+                reg_password = st.text_input("Password", type="password", key="reg_password", 
+                    help="Password must be at least 8 characters long")
                 reg_password_confirm = st.text_input("Confirm Password", type="password")
                 if st.button("Register", key="register_button"):
                     if reg_password != reg_password_confirm:
                         show_error("Passwords don't match! ❌")
-                    elif create_user(reg_username, reg_password):
+                    elif create_user(reg_email, reg_password):
                         show_success("Registration successful! Please login. ✅")
                     else:
-                        show_error("Username already exists! ⚠️")
+                        show_error("Please check the error message above and try again. ⚠️")
         else:
             st.markdown(f"### 👋 Welcome, {st.session_state.username}!")
             if st.button("Logout 🚪", key="logout_button"):
