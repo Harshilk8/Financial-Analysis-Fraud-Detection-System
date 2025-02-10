@@ -32,7 +32,7 @@ def main():
                 st.session_state.authenticated = True
                 st.session_state.username = username
                 st.success(f"Welcome, {username}!")
-                st.experimental_rerun()
+                st.rerun()
             else:
                 st.error("Invalid credentials")
 
@@ -45,7 +45,7 @@ def main():
             # Replace with actual registration logic
             if new_username and new_password:
                 st.success(f"User {new_username} registered successfully!")
-                st.experimental_rerun()
+                st.rerun()
             else:
                 st.error("Please enter a username and password")
 
