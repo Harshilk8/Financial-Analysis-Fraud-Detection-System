@@ -17,8 +17,8 @@ def main():
         st.session_state.username = ""
 
     if "model" not in st.session_state:
-        from model import FraudDetectionModel
-        st.session_state.model = FraudDetectionModel()
+        from model.fraud_model import CreditCardFraudModel
+        st.session_state.model = CreditCardFraudModel()
 
     # Login/Register page
     if not st.session_state.authenticated:
