@@ -3,6 +3,9 @@ import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import classification_report, confusion_matrix
+import json
+from datetime import datetime
+import plotly.io as pio
 
 def load_and_validate_csv(file):
     """Load and validate CSV file"""
@@ -62,6 +65,59 @@ def evaluate_model(y_true, y_pred, y_prob=None):
     }
 
     return metrics
+
+def generate_analysis_report(transaction_data, fraud_predictions, username):
+    """Generate a comprehensive analysis report"""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    # Basic statistics
+    total_transactions = len(transaction_data)
+    fraud_count = sum(fraud_predictions > 0.5)
+    fraud_percentage = (fraud_count / total_transactions) * 100
+
+    # Prepare report data
+    report_data = {
+        'report_info': {
+            'username': username,
+            'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            'total_transactions': total_transactions,
+            'fraud_count': int(fraud_count),
+            'fraud_percentage': round(fraud_percentage, 2)
+        },
+        'transactions': []
+    }
+
+    # Add transaction details
+    for idx, (_, row) in enumerate(transaction_data.iterrows()):
+        report_data['transactions'].append({
+            'time': float(row['Time']),
+            'amount': float(row['Amount']),
+            'fraud_probability': float(fraud_predictions[idx]),
+            'is_fraud': bool(fraud_predictions[idx] > 0.5)
+        })
+
+    return report_data, f"fraud_analysis_{timestamp}.json"
+
+def generate_model_performance_report(metrics, feature_importance):
+    """Generate a report of model performance metrics"""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    report_data = {
+        'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        'model_metrics': {
+            'accuracy': round(metrics['accuracy'] * 100, 2),
+            'precision': round(metrics['precision'] * 100, 2),
+            'recall': round(metrics['recall'] * 100, 2),
+            'f1_score': round(metrics['f1'] * 100, 2)
+        },
+        'feature_importance': {
+            str(feature): float(importance)
+            for feature, importance in feature_importance.items()
+        },
+        'confusion_matrix': metrics['confusion_matrix'].tolist()
+    }
+
+    return report_data, f"model_performance_{timestamp}.json"
 
 def show_success(message):
     """Show success message"""

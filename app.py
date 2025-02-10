@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import numpy as np
+import json # Added import statement
 from auth import check_password, create_user, initialize_auth, get_user_id
 from model.fraud_model import CreditCardFraudModel
 from utils import load_and_validate_csv, show_success, show_error, load_training_data # Added load_training_data
@@ -27,6 +28,33 @@ def get_user_transactions(user_id):
     return db.query(Transaction).filter(
         Transaction.user_id == user_id
     ).order_by(desc(Transaction.created_at)).all()
+
+def generate_analysis_report(df, fraud_probs, username):
+    """Generates a report for transaction analysis."""
+    report_data = {
+        "username": username,
+        "total_transactions": len(df),
+        "fraudulent_transactions": len(df[df['is_fraud']]),
+        "fraud_percentage": (len(df[df['is_fraud']]) / len(df)) * 100,
+        "transaction_data": df.to_dict(orient='records'),
+        "fraud_probabilities": fraud_probs.tolist()
+    }
+    filename = f"transaction_analysis_{username}.json"
+    return report_data, filename
+
+def generate_model_performance_report(metrics, feature_importance):
+    """Generates a report for model performance."""
+    report_data = {
+        "accuracy": metrics['accuracy'],
+        "precision": metrics['precision'],
+        "recall": metrics['recall'],
+        "f1_score": metrics['f1'],
+        "confusion_matrix": metrics['confusion_matrix'].tolist(),
+        "feature_importance": feature_importance
+    }
+    filename = "model_performance_report.json"
+    return report_data, filename
+
 
 def main():
     # Page configuration with custom CSS
@@ -205,6 +233,31 @@ def main():
                             else:
                                 st.success("✅ No fraudulent transactions detected!")
 
+                            # Add export functionality
+                            st.markdown("### 📥 Export Analysis")
+                            if st.button("Download Analysis Report", key="export_analysis"):
+                                try:
+                                    # Generate report
+                                    report_data, filename = generate_analysis_report(
+                                        df, fraud_probs, st.session_state.username
+                                    )
+
+                                    # Convert to JSON string
+                                    json_str = json.dumps(report_data, indent=2)
+
+                                    # Create download button
+                                    st.download_button(
+                                        label="📥 Download JSON Report",
+                                        data=json_str,
+                                        file_name=filename,
+                                        mime="application/json",
+                                        key="download_analysis"
+                                    )
+
+                                    show_success("Report generated successfully! Click the button above to download.")
+                                except Exception as e:
+                                    show_error(f"Error generating report: {str(e)}")
+
                 except Exception as e:
                     show_error(f"Error processing file: {str(e)}")
 
@@ -286,6 +339,32 @@ def main():
                                     paper_bgcolor='white'
                                 )
                                 st.plotly_chart(fig, use_container_width=True)
+
+                                # Add export functionality for model performance
+                                st.markdown("### 📥 Export Model Performance Report")
+                                if st.button("Download Model Performance Report", key="export_performance"):
+                                    try:
+                                        # Generate report
+                                        report_data, filename = generate_model_performance_report(
+                                            metrics,
+                                            st.session_state.model.get_feature_importance()
+                                        )
+
+                                        # Convert to JSON string
+                                        json_str = json.dumps(report_data, indent=2)
+
+                                        # Create download button
+                                        st.download_button(
+                                            label="📥 Download JSON Report",
+                                            data=json_str,
+                                            file_name=filename,
+                                            mime="application/json",
+                                            key="download_performance"
+                                        )
+
+                                        show_success("Report generated successfully! Click the button above to download.")
+                                    except Exception as e:
+                                        show_error(f"Error generating report: {str(e)}")
 
                                 show_success("✅ Model successfully trained on real data!")
                             else:
