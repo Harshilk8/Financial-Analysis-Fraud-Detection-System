@@ -1,3 +1,6 @@
+
+from auth import check_password, create_user
+
 import os
 import streamlit as st
 import pandas as pd
@@ -27,8 +30,7 @@ def main():
         password = st.text_input("Password", type="password")
 
         if st.button("Login"):
-            # Replace with actual authentication logic
-            if username == "user" and password == "password":
+            if check_password(username, password):
                 st.session_state.authenticated = True
                 st.session_state.username = username
                 st.success(f"Welcome, {username}!")
@@ -38,16 +40,13 @@ def main():
 
         st.markdown("""---""")
         st.subheader("New User? Register Here")
-        new_username = st.text_input("New Username")
+        new_email = st.text_input("Email")
         new_password = st.text_input("New Password", type="password")
 
         if st.button("Register"):
-            # Replace with actual registration logic
-            if new_username and new_password:
-                st.success(f"User {new_username} registered successfully!")
+            if create_user(new_email, new_password):
+                st.success(f"User registered successfully! Please login.")
                 st.rerun()
-            else:
-                st.error("Please enter a username and password")
 
 
     # Main app
