@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.express as px
 import json
 from utils import save_transactions, get_user_transactions, load_training_data, generate_analysis_report, generate_model_performance_report, show_success, show_error, show_warning
-from bank_statement_parser import convert_pdf_to_transactions, display_extracted_transactions
+from simple_statement_parser import convert_statement_to_transactions, display_transactions
 
 
 def main():
@@ -200,13 +200,13 @@ def main():
                 if pdf_file is not None:
                     try:
                         with st.spinner("Extracting data from PDF..."):
-                            df = convert_pdf_to_transactions(pdf_file)
+                            df = convert_statement_to_transactions(pdf_file)
                             
                             if df is not None and not df.empty:
                                 st.success("✅ Successfully extracted transaction data from PDF!")
                                 
                                 # Display and allow for adjustments
-                                df = display_extracted_transactions(df)
+                                df = display_transactions(df)
                                 
                                 st.warning("""
                                 ⚠️ Please review the extracted data carefully. PDF extraction may not be 100% accurate 
