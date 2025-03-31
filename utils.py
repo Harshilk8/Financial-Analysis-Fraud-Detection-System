@@ -66,8 +66,19 @@ def evaluate_model(y_true, y_pred, y_prob=None):
 
     return metrics
 
-def generate_analysis_report(transaction_data, fraud_predictions, username):
-    """Generate a comprehensive analysis report"""
+def generate_analysis_report(transaction_data, fraud_predictions, username, format='json'):
+    """
+    Generate a comprehensive analysis report
+    
+    Args:
+        transaction_data (pandas.DataFrame): Transaction data
+        fraud_predictions (numpy.ndarray): Fraud prediction probabilities
+        username (str): Username
+        format (str): Output format ('json' or 'csv')
+        
+    Returns:
+        tuple: (report_data, filename)
+    """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     # Basic statistics
@@ -75,49 +86,126 @@ def generate_analysis_report(transaction_data, fraud_predictions, username):
     fraud_count = sum(fraud_predictions > 0.5)
     fraud_percentage = (fraud_count / total_transactions) * 100
 
-    # Prepare report data
-    report_data = {
-        'report_info': {
-            'username': username,
-            'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            'total_transactions': total_transactions,
-            'fraud_count': int(fraud_count),
-            'fraud_percentage': round(fraud_percentage, 2)
-        },
-        'transactions': []
-    }
-
-    # Add transaction details
-    for idx, (_, row) in enumerate(transaction_data.iterrows()):
-        report_data['transactions'].append({
-            'time': float(row['Time']),
-            'amount': float(row['Amount']),
-            'fraud_probability': float(fraud_predictions[idx]),
-            'is_fraud': bool(fraud_predictions[idx] > 0.5)
+    if format == 'csv':
+        # Create a DataFrame for export
+        export_df = transaction_data.copy()
+        export_df['Fraud_Probability'] = fraud_predictions
+        export_df['Is_Fraud'] = fraud_predictions > 0.5
+        
+        # Add metadata as header rows
+        metadata = pd.DataFrame({
+            'Info': ['Username', 'Generated At', 'Total Transactions', 'Fraud Count', 'Fraud Percentage'],
+            'Value': [
+                username,
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                total_transactions,
+                int(fraud_count),
+                f"{round(fraud_percentage, 2)}%"
+            ]
         })
+        
+        # Convert to CSV string
+        metadata_csv = metadata.to_csv(index=False)
+        transactions_csv = export_df.to_csv(index=False)
+        
+        # Combine with a separator
+        csv_content = metadata_csv + "\n\n" + transactions_csv
+        
+        return csv_content, f"fraud_analysis_{timestamp}.csv"
+    else:
+        # JSON format (default)
+        # Prepare report data
+        report_data = {
+            'report_info': {
+                'username': username,
+                'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                'total_transactions': total_transactions,
+                'fraud_count': int(fraud_count),
+                'fraud_percentage': round(fraud_percentage, 2)
+            },
+            'transactions': []
+        }
 
-    return report_data, f"fraud_analysis_{timestamp}.json"
+        # Add transaction details
+        for idx, (_, row) in enumerate(transaction_data.iterrows()):
+            report_data['transactions'].append({
+                'time': float(row['Time']),
+                'amount': float(row['Amount']),
+                'fraud_probability': float(fraud_predictions[idx]),
+                'is_fraud': bool(fraud_predictions[idx] > 0.5)
+            })
 
-def generate_model_performance_report(metrics, feature_importance):
-    """Generate a report of model performance metrics"""
+        return report_data, f"fraud_analysis_{timestamp}.json"
+
+def generate_model_performance_report(metrics, feature_importance, format='json'):
+    """
+    Generate a report of model performance metrics
+    
+    Args:
+        metrics (dict): Model performance metrics
+        feature_importance (dict): Feature importance scores
+        format (str): Output format ('json' or 'csv')
+        
+    Returns:
+        tuple: (report_data, filename)
+    """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    report_data = {
-        'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        'model_metrics': {
-            'accuracy': round(metrics['accuracy'] * 100, 2),
-            'precision': round(metrics['precision'] * 100, 2),
-            'recall': round(metrics['recall'] * 100, 2),
-            'f1_score': round(metrics['f1'] * 100, 2)
-        },
-        'feature_importance': {
-            str(feature): float(importance)
-            for feature, importance in feature_importance.items()
-        },
-        'confusion_matrix': metrics['confusion_matrix'].tolist()
-    }
+    if format == 'csv':
+        # Create a DataFrame for model metrics
+        metrics_df = pd.DataFrame({
+            'Metric': ['Generated At', 'Accuracy', 'Precision', 'Recall', 'F1 Score'],
+            'Value': [
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                f"{round(metrics['accuracy'] * 100, 2)}%",
+                f"{round(metrics['precision'] * 100, 2)}%",
+                f"{round(metrics['recall'] * 100, 2)}%",
+                f"{round(metrics['f1'] * 100, 2)}%"
+            ]
+        })
+        
+        # Create a DataFrame for feature importance
+        importance_df = pd.DataFrame({
+            'Feature': list(feature_importance.keys()),
+            'Importance': list(feature_importance.values())
+        }).sort_values(by='Importance', ascending=False)
+        
+        # Convert confusion matrix to DataFrame
+        cm_df = pd.DataFrame(
+            metrics['confusion_matrix'],
+            columns=['Predicted Normal', 'Predicted Fraud'],
+            index=['Actual Normal', 'Actual Fraud']
+        )
+        
+        # Convert to CSV format
+        metrics_csv = metrics_df.to_csv(index=False)
+        importance_csv = importance_df.to_csv(index=False)
+        cm_csv = cm_df.to_csv()
+        
+        # Combine with section headers
+        csv_content = "# MODEL PERFORMANCE METRICS\n\n" + metrics_csv + "\n\n"
+        csv_content += "# FEATURE IMPORTANCE\n\n" + importance_csv + "\n\n"
+        csv_content += "# CONFUSION MATRIX\n\n" + cm_csv
+        
+        return csv_content, f"model_performance_{timestamp}.csv"
+    else:
+        # JSON format (default)
+        report_data = {
+            'generated_at': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            'model_metrics': {
+                'accuracy': round(metrics['accuracy'] * 100, 2),
+                'precision': round(metrics['precision'] * 100, 2),
+                'recall': round(metrics['recall'] * 100, 2),
+                'f1_score': round(metrics['f1'] * 100, 2)
+            },
+            'feature_importance': {
+                str(feature): float(importance)
+                for feature, importance in feature_importance.items()
+            },
+            'confusion_matrix': metrics['confusion_matrix'].tolist()
+        }
 
-    return report_data, f"model_performance_{timestamp}.json"
+        return report_data, f"model_performance_{timestamp}.json"
 
 def show_success(message):
     """Show success message"""

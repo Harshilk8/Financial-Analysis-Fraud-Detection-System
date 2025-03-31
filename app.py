@@ -1,12 +1,13 @@
 
-from auth import check_password, create_user
+from auth import check_password, create_user, get_user_id, is_valid_email, is_valid_password
 
 import os
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import json
-from utils import get_user_id, save_transactions, get_user_transactions, load_training_data, generate_analysis_report, generate_model_performance_report, show_success, show_error
+from utils import save_transactions, get_user_transactions, load_training_data, generate_analysis_report, generate_model_performance_report, show_success, show_error, show_warning
+from pdf_converter import convert_pdf_to_csv, display_extracted_data
 
 
 def main():
@@ -45,36 +46,107 @@ def main():
 
     # Login/Register page
     if not st.session_state.authenticated:
-        st.title("Credit Fraud Shield 🛡️")
-        col1, col2 = st.columns([2,1])
-        with col1:
-            username = st.text_input("Username")
-            password = st.text_input("Password", type="password")
-            login_clicked = st.button("Login", key="login_btn", use_container_width=True)
-            if login_clicked:
-                if check_password(username, password):
-                    st.session_state.authenticated = True
-                    st.session_state.username = username
-                    st.success(f"Welcome, {username}!")
-                    st.rerun()
-                else:
-                    st.error("Invalid credentials")
-
-        st.markdown("""---""")
-        st.subheader("New User? Register Here")
-        new_email = st.text_input("Email", key="register_email")
-        new_password = st.text_input("New Password", type="password", key="register_password")
-        col1, col2 = st.columns([3,1])
-        with col1:
-            if st.button("Register", key="register_btn", use_container_width=True):
-                if create_user(new_email, new_password):
-                    st.success("✅ Registration successful!")
-                    st.markdown("""
-                    ### Welcome to Credit Fraud Shield! 
-                    Your account has been created successfully. Please login with your credentials to get started.
-                    """)
-                    if st.button("Go to Login", key="goto_login"):
+        # Custom CSS for full-screen login page
+        login_page_style = """
+        <style>
+        div[data-testid="stVerticalBlock"] {
+            padding-top: 2rem;
+        }
+        div[data-testid="stHorizontalBlock"] {
+            padding: 2rem 0;
+        }
+        div.row-widget.stButton {
+            text-align: center;
+        }
+        .login-container {
+            max-width: 500px;
+            margin: 0 auto;
+            padding: 20px;
+            border-radius: 10px;
+            background-color: #f8f9fa;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        </style>
+        """
+        st.markdown(login_page_style, unsafe_allow_html=True)
+        
+        # Center the title
+        col1, col2, col3 = st.columns([1, 3, 1])
+        with col2:
+            st.title("Credit Card Fraud Detection System")
+            st.markdown("<h3 style='text-align: center;'>🛡️ Credit Fraud Shield 🛡️</h3>", unsafe_allow_html=True)
+        
+        # Create tabs for login and register
+        login_tab, register_tab = st.tabs(["Login", "Register"])
+        
+        with login_tab:
+            # Center the login form
+            col1, col2, col3 = st.columns([1, 2, 1])
+            with col2:
+                st.markdown("<div class='login-container'>", unsafe_allow_html=True)
+                st.subheader("Login to Your Account")
+                
+                email = st.text_input("Email Address", key="login_email")
+                password = st.text_input("Password", type="password", key="login_password")
+                
+                login_clicked = st.button("Login", key="login_btn", use_container_width=True)
+                
+                if login_clicked:
+                    if not email or not password:
+                        st.error("Please enter both email and password.")
+                    elif check_password(email, password):
+                        st.session_state.authenticated = True
+                        st.session_state.username = email
+                        st.success(f"Welcome, {email}!")
                         st.rerun()
+                    else:
+                        st.error("Invalid credentials. Please try again.")
+                
+                st.markdown("</div>", unsafe_allow_html=True)
+        
+        with register_tab:
+            # Center the registration form
+            col1, col2, col3 = st.columns([1, 2, 1])
+            with col2:
+                st.markdown("<div class='login-container'>", unsafe_allow_html=True)
+                st.subheader("Create a New Account")
+                
+                new_email = st.text_input("Email Address", key="register_email")
+                new_password = st.text_input("Password", type="password", key="register_password")
+                confirm_password = st.text_input("Confirm Password", type="password", key="confirm_password")
+                
+                # Show password requirements
+                if new_password:
+                    if len(new_password) < 8:
+                        st.warning("Password must be at least 8 characters long.")
+                    else:
+                        st.success("Password meets the minimum length requirement.")
+                
+                # Show email format requirements
+                if new_email:
+                    if not is_valid_email(new_email):
+                        st.warning("Please enter a valid email address (must contain @).")
+                    else:
+                        st.success("Email format is valid.")
+                
+                register_clicked = st.button("Register", key="register_btn", use_container_width=True)
+                
+                if register_clicked:
+                    if not new_email or not new_password or not confirm_password:
+                        st.error("Please fill in all fields.")
+                    elif new_password != confirm_password:
+                        st.error("Passwords do not match.")
+                    elif not is_valid_email(new_email):
+                        st.error("Please enter a valid email address.")
+                    elif not is_valid_password(new_password):
+                        st.error("Password must be at least 8 characters long.")
+                    elif create_user(new_email, new_password):
+                        st.success("✅ Registration successful!")
+                        st.markdown("""
+                        Your account has been created successfully. Please go to the login tab to sign in.
+                        """)
+                
+                st.markdown("</div>", unsafe_allow_html=True)
 
 
     # Main app
@@ -96,30 +168,98 @@ def main():
 
         with tabs[0]:
             st.markdown("### 💸 Real-time Transaction Analysis")
-            uploaded_file = st.file_uploader("Upload transaction data (CSV)", type="csv")
+            
+            # Add file upload options with tabs
+            file_options = st.radio(
+                "Choose data source:",
+                ["Upload CSV", "Convert Bank Statement (PDF)"],
+                horizontal=True
+            )
+            
+            if file_options == "Upload CSV":
+                uploaded_file = st.file_uploader("Upload transaction data (CSV)", type="csv")
+                df = None
+                
+                if uploaded_file is not None:
+                    try:
+                        df = pd.read_csv(uploaded_file)
+                    except Exception as e:
+                        show_error(f"Error processing CSV file: {str(e)}")
+            
+            else:  # PDF conversion option
+                st.markdown("### 📄 Convert Bank Statement PDF to CSV")
+                st.markdown("""
+                Upload your bank statement in PDF format to extract transaction data.
+                The system will try to identify transaction details automatically.
+                You can preview and adjust the data before analysis.
+                """)
+                
+                pdf_file = st.file_uploader("Upload bank statement (PDF)", type="pdf")
+                df = None
+                
+                if pdf_file is not None:
+                    try:
+                        with st.spinner("Extracting data from PDF..."):
+                            df = convert_pdf_to_csv(pdf_file)
+                            
+                            if df is not None and not df.empty:
+                                st.success("✅ Successfully extracted transaction data from PDF!")
+                                
+                                # Display and allow for adjustments
+                                df = display_extracted_data(df)
+                                
+                                st.warning("""
+                                ⚠️ Please review the extracted data carefully. PDF extraction may not be 100% accurate 
+                                and might require manual adjustments.
+                                """)
+                            else:
+                                show_error("Could not extract transaction data from the PDF. Please try another file or upload a CSV instead.")
+                                df = None
+                    except Exception as e:
+                        show_error(f"Error processing PDF file: {str(e)}")
+                        df = None
 
-            if uploaded_file is not None:
+            # Process uploaded data (either from CSV or PDF)
+            if df is not None and not df.empty:
                 try:
-                    df = pd.read_csv(uploaded_file)
-
                     # Data preprocessing
-                    df['Time'] = pd.to_datetime(df['Time'], unit='s')
-                    df['Amount'] = pd.to_numeric(df['Amount'])
-
-                    # Feature engineering (example)
+                    if 'Time' in df.columns:
+                        # Try to convert Time to datetime, handling different formats
+                        try:
+                            if df['Time'].dtype == 'object':  # String time format
+                                df['Time'] = pd.to_datetime(df['Time'])
+                            else:  # Numeric timestamp
+                                df['Time'] = pd.to_datetime(df['Time'], unit='s')
+                        except:
+                            show_warning("Time format could not be processed. Using current time.")
+                            df['Time'] = pd.to_datetime('now')
+                    else:
+                        show_warning("No Time column found. Using current time.")
+                        df['Time'] = pd.to_datetime('now')
+                    
+                    # Ensure Amount is numeric
+                    if 'Amount' in df.columns:
+                        df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce')
+                    else:
+                        show_error("No Amount column found. Cannot process transactions.")
+                        return
+                        
+                    # Feature engineering
                     df['Hour'] = df['Time'].dt.hour
                     df['Weekday'] = df['Time'].dt.dayofweek
 
-                    # Select relevant features
+                    # Select relevant features for prediction
                     features = df[['Amount', 'Hour', 'Weekday']]
 
-                    #Handle potential errors in the model
+                    # Handle potential errors in the model
                     try:
                         # Get fraud probabilities
                         fraud_probs = st.session_state.model.predict(features)
                     except Exception as e:
                         show_error(f"Error during prediction: {str(e)}. Please check if your model is trained properly.")
                         return
+                        
+                    # Add fraud predictions to dataframe
                     df['Fraud Probability'] = fraud_probs
                     df['is_fraud'] = fraud_probs > 0.5
 
@@ -181,31 +321,57 @@ def main():
 
                     # Add export functionality
                     st.markdown("### 📥 Export Analysis")
-                    if st.button("Download Analysis Report", key="export_analysis"):
-                        try:
-                            # Generate report
-                            report_data, filename = generate_analysis_report(
-                                df, fraud_probs, st.session_state.username
-                            )
+                    col1, col2 = st.columns(2)
+                    
+                    # JSON export
+                    with col1:
+                        if st.button("Export JSON Report", key="export_json"):
+                            try:
+                                # Generate JSON report
+                                report_data, filename = generate_analysis_report(
+                                    df, fraud_probs, st.session_state.username, format='json'
+                                )
 
-                            # Convert to JSON string
-                            json_str = json.dumps(report_data, indent=2)
+                                # Convert to JSON string
+                                json_str = json.dumps(report_data, indent=2)
 
-                            # Create download button
-                            st.download_button(
-                                label="📥 Download JSON Report",
-                                data=json_str,
-                                file_name=filename,
-                                mime="application/json",
-                                key="download_analysis"
-                            )
+                                # Create download button
+                                st.download_button(
+                                    label="📥 Download JSON Report",
+                                    data=json_str,
+                                    file_name=filename,
+                                    mime="application/json",
+                                    key="download_json"
+                                )
+                                
+                                show_success("JSON report generated successfully!")
+                            except Exception as e:
+                                show_error(f"Error generating JSON report: {str(e)}")
+                    
+                    # CSV export
+                    with col2:
+                        if st.button("Export CSV Report", key="export_csv"):
+                            try:
+                                # Generate CSV report
+                                csv_data, filename = generate_analysis_report(
+                                    df, fraud_probs, st.session_state.username, format='csv'
+                                )
 
-                            show_success("Report generated successfully! Click the button above to download.")
-                        except Exception as e:
-                            show_error(f"Error generating report: {str(e)}")
+                                # Create download button
+                                st.download_button(
+                                    label="📥 Download CSV Report",
+                                    data=csv_data,
+                                    file_name=filename,
+                                    mime="text/csv",
+                                    key="download_csv"
+                                )
+                                
+                                show_success("CSV report generated successfully!")
+                            except Exception as e:
+                                show_error(f"Error generating CSV report: {str(e)}")
 
                 except Exception as e:
-                    show_error(f"Error processing file: {str(e)}")
+                    show_error(f"Error processing data: {str(e)}")
 
         with tabs[1]:
             st.markdown("### 📜 Transaction History")
@@ -288,29 +454,58 @@ def main():
 
                                 # Add export functionality for model performance
                                 st.markdown("### 📥 Export Model Performance Report")
-                                if st.button("Download Model Performance Report", key="export_performance"):
-                                    try:
-                                        # Generate report
-                                        report_data, filename = generate_model_performance_report(
-                                            metrics,
-                                            st.session_state.model.get_feature_importance()
-                                        )
+                                exp_col1, exp_col2 = st.columns(2)
+                                
+                                # JSON export
+                                with exp_col1:
+                                    if st.button("Export JSON Report", key="perf_export_json"):
+                                        try:
+                                            # Generate JSON report
+                                            report_data, filename = generate_model_performance_report(
+                                                metrics,
+                                                st.session_state.model.get_feature_importance(),
+                                                format='json'
+                                            )
 
-                                        # Convert to JSON string
-                                        json_str = json.dumps(report_data, indent=2)
+                                            # Convert to JSON string
+                                            json_str = json.dumps(report_data, indent=2)
 
-                                        # Create download button
-                                        st.download_button(
-                                            label="📥 Download JSON Report",
-                                            data=json_str,
-                                            file_name=filename,
-                                            mime="application/json",
-                                            key="download_performance"
-                                        )
+                                            # Create download button
+                                            st.download_button(
+                                                label="📥 Download JSON Report",
+                                                data=json_str,
+                                                file_name=filename,
+                                                mime="application/json",
+                                                key="perf_download_json"
+                                            )
+                                            
+                                            show_success("JSON report generated successfully!")
+                                        except Exception as e:
+                                            show_error(f"Error generating JSON report: {str(e)}")
+                                
+                                # CSV export
+                                with exp_col2:
+                                    if st.button("Export CSV Report", key="perf_export_csv"):
+                                        try:
+                                            # Generate CSV report
+                                            csv_data, filename = generate_model_performance_report(
+                                                metrics,
+                                                st.session_state.model.get_feature_importance(),
+                                                format='csv'
+                                            )
 
-                                        show_success("Report generated successfully! Click the button above to download.")
-                                    except Exception as e:
-                                        show_error(f"Error generating report: {str(e)}")
+                                            # Create download button
+                                            st.download_button(
+                                                label="📥 Download CSV Report",
+                                                data=csv_data,
+                                                file_name=filename,
+                                                mime="text/csv",
+                                                key="perf_download_csv"
+                                            )
+                                            
+                                            show_success("CSV report generated successfully!")
+                                        except Exception as e:
+                                            show_error(f"Error generating CSV report: {str(e)}")
 
                                 show_success("✅ Model successfully trained on real data!")
                             else:
