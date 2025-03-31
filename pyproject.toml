@@ -16,5 +16,6 @@ dependencies = [
     "streamlit>=1.42.0",
     "tabula>=1.0.5",
     "tabula-py>=2.10.0",
+    "trafilatura>=2.0.0",
     "xlsxwriter>=3.2.2",
 ]
