@@ -10,8 +10,8 @@ import streamlit as st
 
 def extract_transactions_simple(pdf_path):
     """
-    Extract transactions from a bank statement PDF using a line-by-line approach.
-    This simpler approach focuses on finding date patterns and numbers in each line.
+    Extract transactions from a bank statement PDF with improved pattern matching
+    specifically for Indian Bank statements.
     
     Args:
         pdf_path (str): Path to the PDF file
@@ -21,9 +21,19 @@ def extract_transactions_simple(pdf_path):
     """
     transactions = []
     
-    # Define patterns
-    date_pattern = r'(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})'
-    amount_pattern = r'([-+]?\$?\s?\d{1,3}(?:,\d{3})*\.\d{2})'
+    # Define improved patterns for Indian Bank format
+    # Format: "Feb 10 2025" or similar
+    date_pattern = r'([A-Z][a-z]{2}\s+\d{1,2}\s+\d{4})'
+    
+    # Format: "INR 3,000.00" or similar
+    amount_pattern = r'(INR\s+[\d,]+\.\d{2})'
+    
+    # Balance format: "INR 5,903.23 CR" or similar
+    balance_pattern = r'(INR\s+[\d,]+\.\d{2}\s+(?:CR|DR))'
+    
+    # Transaction in progress flag
+    transaction_in_progress = False
+    current_transaction = {}
     
     try:
         with pdfplumber.open(pdf_path) as pdf:
@@ -39,95 +49,131 @@ def extract_transactions_simple(pdf_path):
                 
                 # Track potential transaction rows
                 for line_num, line in enumerate(lines):
-                    # If line contains a date, it might be a transaction
+                    # Skip header rows and summary sections
+                    if "Date" in line and "Transaction Details" in line and "Balance" in line:
+                        continue
+                    if "ACCOUNT DETAILS" in line or "ACCOUNT SUMMARY" in line:
+                        continue
+                    if "Opening Balance" in line or "Total Credits" in line:
+                        continue
+                    if "ACCOUNT ACTIVITY" in line or "Ending Balance" in line:
+                        continue
+                    if "Total Debits" in line or "Total" in line:
+                        continue
+                    
+                    # If line contains a date, it might be the start of a transaction
                     date_match = re.search(date_pattern, line)
                     if date_match:
-                        # Try to find amounts
-                        amounts = re.findall(amount_pattern, line)
+                        # If we were processing a transaction, save it before starting a new one
+                        if transaction_in_progress and current_transaction:
+                            transactions.append(current_transaction.copy())
+                            
+                        # Start a new transaction
+                        transaction_in_progress = True
+                        current_transaction = {
+                            'Date': None,
+                            'Transaction Details': '',
+                            'Debit': 0.0,
+                            'Credit': 0.0,
+                            'Balance': 0.0
+                        }
                         
-                        # If we found a date and at least one amount, it's likely a transaction
-                        if amounts:
-                            # Parse date
-                            date_str = date_match.group(1)
+                        # Parse date
+                        date_str = date_match.group(1)
+                        try:
+                            date = pd.to_datetime(date_str)
+                            current_transaction['Date'] = date
+                        except:
+                            # Try with explicit format for "Feb 10 2025"
                             try:
-                                date = pd.to_datetime(date_str)
+                                date = pd.to_datetime(date_str, format="%b %d %Y")
+                                current_transaction['Date'] = date
                             except:
-                                # Try different formats
-                                for fmt in ['%d/%m/%Y', '%m/%d/%Y', '%d-%m-%Y', '%m-%d-%Y', 
-                                            '%d/%m/%y', '%m/%d/%y', '%d-%m-%y', '%m-%d-%y']:
-                                    try:
-                                        date = pd.to_datetime(date_str, format=fmt)
-                                        break
-                                    except:
-                                        date = None
-                            
-                            # Skip if we couldn't parse the date
-                            if date is None:
+                                # Skip if we can't parse the date
+                                transaction_in_progress = False
                                 continue
+                        
+                        # Extract transaction details (everything after date until first amount)
+                        details_start = date_match.span()[1]
+                        
+                        # Find positions of amounts in the line
+                        debit_match = re.search(amount_pattern, line[details_start:])
+                        credit_match = None
+                        balance_match = re.search(balance_pattern, line)
+                        
+                        # Extract transaction details
+                        if debit_match:
+                            details_end = details_start + debit_match.span()[0]
+                            current_transaction['Transaction Details'] = line[details_start:details_end].strip()
                             
-                            # Extract description (everything between date and first amount)
-                            date_end = date_match.span()[1]
-                            first_amount_pos = line.find(amounts[0])
+                            # Extract debit amount
+                            debit_str = debit_match.group(1)
+                            current_transaction['Debit'] = parse_amount(debit_str)
                             
-                            if date_end < first_amount_pos:
-                                description = line[date_end:first_amount_pos].strip()
-                            else:
-                                description = ""
+                            # Find credit amount (if any) after debit
+                            remaining_line = line[details_start + debit_match.span()[1]:]
+                            credit_match = re.search(amount_pattern, remaining_line)
+                        else:
+                            # If no debit, look for credit
+                            credit_match = re.search(amount_pattern, line[details_start:])
+                            if credit_match:
+                                details_end = details_start + credit_match.span()[0]
+                                current_transaction['Transaction Details'] = line[details_start:details_end].strip()
+                        
+                        # Extract credit amount if found
+                        if credit_match:
+                            credit_str = credit_match.group(1)
+                            current_transaction['Credit'] = parse_amount(credit_str)
+                        
+                        # Extract balance amount if found
+                        if balance_match:
+                            balance_str = balance_match.group(1)
+                            current_transaction['Balance'] = parse_amount(balance_str)
                             
-                            # Default values
-                            debit = 0.0
-                            credit = 0.0
-                            balance = None
+                    # If no date but we're processing a transaction, this might be a continuation of transaction details
+                    elif transaction_in_progress:
+                        # Check if this line has amounts but no date
+                        if re.search(amount_pattern, line) and not re.search(date_pattern, line):
+                            # This might be a continuation with amounts
+                            balance_match = re.search(balance_pattern, line)
                             
-                            # Parse amounts based on position and count
-                            if len(amounts) >= 3:  # Likely has debit, credit, and balance
-                                # Parse each amount
-                                parsed_amounts = [parse_amount(amt) for amt in amounts]
-                                
-                                # Typically, the rightmost amount is balance
-                                balance = parsed_amounts[-1]
-                                
-                                # Check the signs of the remaining amounts to determine debit/credit
-                                if parsed_amounts[0] < 0:
-                                    debit = abs(parsed_amounts[0])
-                                else:
-                                    credit = parsed_amounts[0]
-                                    
-                                if len(parsed_amounts) > 2:
-                                    if parsed_amounts[1] < 0:
-                                        debit = abs(parsed_amounts[1])
+                            # Look for debit and credit
+                            amounts = re.findall(amount_pattern, line)
+                            
+                            if amounts:
+                                # First check if we have a full row (debit, credit, balance)
+                                if len(amounts) >= 3:
+                                    current_transaction['Debit'] = parse_amount(amounts[0])
+                                    current_transaction['Credit'] = parse_amount(amounts[1])
+                                    # Balance is handled separately
+                                elif len(amounts) == 2:
+                                    # Usually in format [debit, -] or [-, credit]
+                                    if "- " in line and line.find(amounts[0]) < line.find("- "):
+                                        current_transaction['Debit'] = parse_amount(amounts[0])
                                     else:
-                                        credit = parsed_amounts[1]
-                                
-                            elif len(amounts) == 2:  # Likely has amount and balance
-                                # Parse amounts
-                                first_amount = parse_amount(amounts[0])
-                                second_amount = parse_amount(amounts[1])
-                                
-                                # Typically, the rightmost amount is balance
-                                balance = second_amount
-                                
-                                # First amount is likely debit or credit
-                                if first_amount < 0:
-                                    debit = abs(first_amount)
-                                else:
-                                    credit = first_amount
-                                
-                            elif len(amounts) == 1:  # Just an amount
-                                amount = parse_amount(amounts[0])
-                                if amount < 0:
-                                    debit = abs(amount)
-                                else:
-                                    credit = amount
+                                        current_transaction['Credit'] = parse_amount(amounts[-1])
+                                elif len(amounts) == 1:
+                                    # Try to determine if it's debit or credit based on position
+                                    if "-" in line and line.find(amounts[0]) > line.find("-"):
+                                        current_transaction['Credit'] = parse_amount(amounts[0])
+                                    else:
+                                        current_transaction['Debit'] = parse_amount(amounts[0])
                             
-                            # Add transaction
-                            transactions.append({
-                                'Date': date,
-                                'Transaction Details': description,
-                                'Debit': debit,
-                                'Credit': credit,
-                                'Balance': balance if balance is not None else 0.0
-                            })
+                            # Extract balance if found
+                            if balance_match:
+                                current_transaction['Balance'] = parse_amount(balance_match.group(1))
+                                
+                                # Add transaction and reset
+                                transactions.append(current_transaction.copy())
+                                transaction_in_progress = False
+                        else:
+                            # This is probably a continuation of the transaction details
+                            current_transaction['Transaction Details'] += " " + line.strip()
+                
+                # If we have a transaction in progress at the end of the page, add it
+                if transaction_in_progress and current_transaction:
+                    transactions.append(current_transaction.copy())
+                    transaction_in_progress = False
     
     except Exception as e:
         st.error(f"Error in simple extraction: {str(e)}")
@@ -148,10 +194,10 @@ def extract_transactions_simple(pdf_path):
 
 def parse_amount(amount_str):
     """
-    Parse amount string to float.
+    Parse amount string to float, with specific handling for Indian Bank format.
     
     Args:
-        amount_str (str): Amount string
+        amount_str (str): Amount string (e.g., "INR 3,000.00" or "INR 5,903.23 CR")
         
     Returns:
         float: Parsed amount
@@ -159,20 +205,29 @@ def parse_amount(amount_str):
     if not amount_str:
         return 0.0
     
-    # Remove currency symbols and commas
-    cleaned = re.sub(r'[$,]', '', amount_str)
+    # Handle Indian Bank format with "INR" and CR/DR indicators
+    is_credit = "CR" in amount_str
+    is_debit = "DR" in amount_str
     
-    # Check for explicit indicators
-    is_negative = '-' in cleaned or 'dr' in cleaned.lower()
+    # Remove currency symbols, "INR", and commas
+    cleaned = re.sub(r'[INR$,]', '', amount_str)
     
-    # Remove non-numeric characters except decimal point
+    # Remove CR/DR indicators
+    cleaned = cleaned.replace("CR", "").replace("DR", "")
+    
+    # Check for other explicit negative indicators
+    is_negative = '-' in cleaned
+    
+    # Remove all non-numeric characters except decimal point
     cleaned = re.sub(r'[^0-9.\-]', '', cleaned)
     
     try:
         amount = float(cleaned)
-        # Apply negative if indicators found but amount is positive
-        if is_negative and amount > 0:
+        
+        # Apply negative for debit entries if amount is positive
+        if (is_debit or is_negative) and amount > 0:
             amount = -amount
+            
         return amount
     except:
         return 0.0
