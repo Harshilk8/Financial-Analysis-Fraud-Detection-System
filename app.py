@@ -8,6 +8,7 @@ import plotly.express as px
 import json
 from utils import save_transactions, get_user_transactions, load_training_data, generate_analysis_report, generate_model_performance_report, show_success, show_error, show_warning
 from indian_bank_parser import indian_bank_statement_to_df, display_indian_bank_transactions
+from expense_analyzer import display_expense_analysis
 
 
 def main():
@@ -318,6 +319,14 @@ def main():
                         )
                     else:
                         st.success("✅ No fraudulent transactions detected!")
+                    
+                    # Add expense analysis if we have PDf data with Date, Debit, Credit columns
+                    if file_options == "Convert Bank Statement (PDF)":
+                        if all(col in df.columns for col in ['Date', 'Debit', 'Credit', 'Transaction Details']):
+                            with st.expander("💰 Expense Management Suggestions", expanded=True):
+                                display_expense_analysis(df)
+                        else:
+                            st.info("ℹ️ Expense analysis is only available for bank statements with proper date and transaction columns.")
 
                     # Add export functionality
                     st.markdown("### 📥 Export Analysis")
