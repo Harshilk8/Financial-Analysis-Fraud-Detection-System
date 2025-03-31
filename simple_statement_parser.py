@@ -141,23 +141,56 @@ def extract_transactions_simple(pdf_path):
                             amounts = re.findall(amount_pattern, line)
                             
                             if amounts:
-                                # First check if we have a full row (debit, credit, balance)
+                                # First check if we have a full row with columns
                                 if len(amounts) >= 3:
-                                    current_transaction['Debit'] = parse_amount(amounts[0])
-                                    current_transaction['Credit'] = parse_amount(amounts[1])
-                                    # Balance is handled separately
+                                    # In the Indian Bank format, if a line has 3 amount fields:
+                                    # 1. First is either debit or credit (one is empty with a "-" placeholder)
+                                    # 2. Second is either debit or credit (the other one)
+                                    # 3. Third is the balance
+                                    
+                                    # Check if the line has "- " which indicates no value in that column
+                                    if "- " in line:
+                                        # Determine which column has the dash
+                                        if line.find("- ") < line.find(amounts[0]):
+                                            # The dash is before the first amount, meaning first amount is credit
+                                            current_transaction['Credit'] = parse_amount(amounts[0])
+                                            current_transaction['Debit'] = 0.0
+                                        else:
+                                            # The dash is after first amount, meaning first amount is debit
+                                            current_transaction['Debit'] = parse_amount(amounts[0])
+                                            current_transaction['Credit'] = 0.0
+                                    else:
+                                        # If no dash, use the position to determine
+                                        # In Indian Bank format, debit is typically first column
+                                        current_transaction['Debit'] = parse_amount(amounts[0])
+                                        current_transaction['Credit'] = 0.0
                                 elif len(amounts) == 2:
                                     # Usually in format [debit, -] or [-, credit]
-                                    if "- " in line and line.find(amounts[0]) < line.find("- "):
-                                        current_transaction['Debit'] = parse_amount(amounts[0])
+                                    if "- " in line:
+                                        # Check which amount is near the dash
+                                        dash_pos = line.find("- ")
+                                        if abs(dash_pos - line.find(amounts[0])) < abs(dash_pos - line.find(amounts[1])):
+                                            # First amount is closer to dash, so second is the value
+                                            current_transaction['Credit'] = parse_amount(amounts[1])
+                                            current_transaction['Debit'] = 0.0
+                                        else:
+                                            # Second amount is closer to dash, so first is the value
+                                            current_transaction['Debit'] = parse_amount(amounts[0])
+                                            current_transaction['Credit'] = 0.0
                                     else:
-                                        current_transaction['Credit'] = parse_amount(amounts[-1])
+                                        # If no dash, assume first is debit (for Indian Bank)
+                                        current_transaction['Debit'] = parse_amount(amounts[0])
+                                        current_transaction['Credit'] = 0.0
                                 elif len(amounts) == 1:
-                                    # Try to determine if it's debit or credit based on position
-                                    if "-" in line and line.find(amounts[0]) > line.find("-"):
+                                    # For single amount, check the line context
+                                    line_lower = line.lower()
+                                    if "credit" in line_lower or "deposit" in line_lower:
                                         current_transaction['Credit'] = parse_amount(amounts[0])
+                                        current_transaction['Debit'] = 0.0
                                     else:
+                                        # Default to debit for Indian Bank (as most entries are debits)
                                         current_transaction['Debit'] = parse_amount(amounts[0])
+                                        current_transaction['Credit'] = 0.0
                             
                             # Extract balance if found
                             if balance_match:
