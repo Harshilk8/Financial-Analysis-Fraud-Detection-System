@@ -312,7 +312,7 @@ def clean_dataframe(df):
         df (pandas.DataFrame): DataFrame to clean
         
     Returns:
-        pandas.DataFrame: Cleaned DataFrame
+        pandas.DataFrame: Cleaned DataFrame with standard columns for banking transactions
     """
     # Make a copy to avoid modifying the original
     df = df.copy()
@@ -321,7 +321,7 @@ def clean_dataframe(df):
     df = df.dropna(axis=1, how='all')
     df = df.dropna(axis=0, how='all')
     
-    # Identify date, amount, and description columns
+    # Identify different column types
     date_cols = identify_date_columns(df)
     amount_cols = identify_amount_columns(df)
     desc_cols = identify_description_columns(df)
@@ -340,42 +340,151 @@ def clean_dataframe(df):
         transactions['Date'] = pd.to_datetime('today')
         transactions['Time'] = transactions['Date'].astype(np.int64) // 10**9
     
-    # Process Amount column
-    if amount_cols:
-        # Use the first identified amount column
-        amount_col = amount_cols[0]
-        transactions['Amount'] = df[amount_col].apply(parse_amount_string)
-    else:
-        # If no amount columns found, try to find numeric columns
-        numeric_cols = df.select_dtypes(include=['number']).columns
-        if not numeric_cols.empty:
-            transactions['Amount'] = df[numeric_cols[0]]
+    # Separate Credits and Debits instead of just Amount
+    if len(amount_cols) > 1:
+        # If we have multiple amount columns, try to identify which is credit and which is debit
+        debit_col = None
+        credit_col = None
+        
+        # Check column names for obvious indicators
+        for col in amount_cols:
+            col_lower = col.lower() if isinstance(col, str) else ""
+            if any(term in col_lower for term in ['debit', 'dr', 'withdrawal', 'payment', 'out']):
+                debit_col = col
+            elif any(term in col_lower for term in ['credit', 'cr', 'deposit', 'in']):
+                credit_col = col
+        
+        # If we still don't have both, try to determine based on values
+        if not (debit_col and credit_col):
+            # Calculate negative value frequency
+            neg_frequencies = {}
+            for col in amount_cols:
+                try:
+                    values = pd.to_numeric(
+                        df[col].astype(str)
+                        .str.replace(r'[\$€£¥,]', '', regex=True)
+                        .str.replace(r'[^-+.0-9]', '', regex=True), 
+                        errors='coerce'
+                    )
+                    neg_frequencies[col] = (values < 0).mean() if not values.isna().all() else 0
+                except:
+                    neg_frequencies[col] = 0
+            
+            # Sort by negative frequency - more negative values suggests debit
+            sorted_cols = sorted(neg_frequencies.items(), key=lambda x: x[1], reverse=True)
+            
+            if len(sorted_cols) >= 2:
+                # First column has most negative values, likely debit
+                if not debit_col:
+                    debit_col = sorted_cols[0][0]
+                # Second column has fewer negative values, likely credit
+                if not credit_col:
+                    credit_col = sorted_cols[1][0]
+            elif len(sorted_cols) == 1:
+                # We only have one column - determine if it's mostly positive or negative
+                col, neg_freq = sorted_cols[0]
+                if neg_freq > 0.5:  # Mostly negative
+                    debit_col = col
+                else:  # Mostly positive
+                    credit_col = col
+        
+        # Process Debit column (make values positive)
+        if debit_col:
+            values = df[debit_col].apply(parse_amount_string)
+            transactions['Debit'] = values.abs()  # Make all values positive
         else:
-            st.warning("No amount column identified. Using zeros.")
-            transactions['Amount'] = 0.0
+            transactions['Debit'] = 0.0
+            
+        # Process Credit column
+        if credit_col:
+            transactions['Credit'] = df[credit_col].apply(parse_amount_string).abs()  # Make all values positive
+        else:
+            transactions['Credit'] = 0.0
+            
+        # Calculate Amount as Credit - Debit
+        transactions['Amount'] = transactions['Credit'] - transactions['Debit']
+        
+    else:
+        # If only one amount column, try to determine if positive values are credits and negative are debits
+        if amount_cols:
+            amount_col = amount_cols[0]
+            values = df[amount_col].apply(parse_amount_string)
+            
+            # Split into debit and credit based on sign
+            transactions['Debit'] = values.apply(lambda x: abs(x) if x < 0 else 0)
+            transactions['Credit'] = values.apply(lambda x: x if x > 0 else 0)
+            transactions['Amount'] = values
+        else:
+            # No amount columns found, try to find numeric columns
+            numeric_cols = df.select_dtypes(include=['number']).columns
+            if not numeric_cols.empty:
+                values = df[numeric_cols[0]]
+                transactions['Debit'] = values.apply(lambda x: abs(x) if x < 0 else 0)
+                transactions['Credit'] = values.apply(lambda x: x if x > 0 else 0)
+                transactions['Amount'] = values
+            else:
+                st.warning("No amount columns identified. Using zeros.")
+                transactions['Debit'] = 0.0
+                transactions['Credit'] = 0.0
+                transactions['Amount'] = 0.0
     
-    # Process Description column
+    # Transaction Details (Description) column
     if desc_cols:
         # Use the first identified description column
         desc_col = desc_cols[0]
-        transactions['Description'] = df[desc_col]
+        transactions['Transaction Details'] = df[desc_col]
     elif len(df.columns) > 2:
         # If no description column identified but we have other columns, use the first non-date, non-amount column
         other_cols = [col for col in df.columns if col not in date_cols + amount_cols]
         if other_cols:
-            transactions['Description'] = df[other_cols[0]]
+            transactions['Transaction Details'] = df[other_cols[0]]
     else:
-        transactions['Description'] = "Transaction"
+        transactions['Transaction Details'] = "Transaction"
     
-    # Add additional columns from source if they exist and might be useful
-    if 'Balance' in df.columns:
+    # Balance column
+    balance_col = None
+    for col in df.columns:
+        col_lower = str(col).lower()
+        if 'balance' in col_lower or ('bal' in col_lower and len(col_lower) < 8):
+            balance_col = col
+            break
+    
+    if balance_col:
+        transactions['Balance'] = df[balance_col].apply(parse_amount_string)
+    elif 'Balance' in df.columns:
         transactions['Balance'] = df['Balance'].apply(parse_amount_string)
+    else:
+        # Calculate a running balance if not found in the data
+        if 'Amount' in transactions.columns:
+            transactions['Balance'] = transactions['Amount'].cumsum()
     
+    # Keep original type if available
     if 'Type' in df.columns:
         transactions['Type'] = df['Type']
+    elif transactions['Amount'].any():
+        # Create a derived type
+        transactions['Type'] = transactions['Amount'].apply(
+            lambda x: 'DEPOSIT' if x > 0 else 'PAYMENT'
+        )
         
+    # Add category if available
     if 'Category' in df.columns:
         transactions['Category'] = df['Category']
+    
+    # Ensure we have all the standard columns
+    standard_columns = ['Date', 'Time', 'Transaction Details', 'Debit', 'Credit', 'Amount', 'Balance']
+    for col in standard_columns:
+        if col not in transactions.columns:
+            if col in ['Debit', 'Credit', 'Amount', 'Balance']:
+                transactions[col] = 0.0
+            elif col in ['Date', 'Time']:
+                transactions[col] = pd.to_datetime('today') if col == 'Date' else pd.to_datetime('today').timestamp()
+            else:
+                transactions[col] = ""
+    
+    # Ensure transactions are sorted by date
+    if 'Date' in transactions.columns:
+        transactions = transactions.sort_values('Date').reset_index(drop=True)
     
     return transactions
 
@@ -455,13 +564,15 @@ def extract_transactions_from_text(text_content):
     """
     transactions = []
     
-    # Common patterns for dates and amounts
+    # Common patterns
     date_pattern = r'(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})'
     amount_pattern = r'([-+$€£]?\s?\d{1,3}(?:,\d{3})*\.\d{2})'
+    balance_pattern = r'(?:balance|bal)[\s:]+([0-9,.]+)'
     
     # Process each page
     for page_text in text_content:
         lines = page_text.split('\n')
+        running_balance = None
         
         for i, line in enumerate(lines):
             line = line.strip()
@@ -469,41 +580,140 @@ def extract_transactions_from_text(text_content):
             # Skip short lines as they're unlikely to be transactions
             if len(line) < 10:
                 continue
-                
-            # Look for date and amount in the same line
-            date_match = re.search(date_pattern, line)
-            amount_match = re.search(amount_pattern, line)
             
-            if date_match and amount_match:
+            # Check for balance information
+            balance_match = re.search(balance_pattern, line.lower())
+            if balance_match:
+                try:
+                    running_balance = parse_amount_string(balance_match.group(1))
+                except:
+                    pass
+                
+            # Look for date and amount patterns
+            date_matches = list(re.finditer(date_pattern, line))
+            amount_matches = list(re.finditer(amount_pattern, line))
+            
+            # If we have both date and amount, treat as a transaction line
+            if date_matches and amount_matches:
+                # Get the first date match
+                date_match = date_matches[0]
                 date_str = date_match.group(1)
-                amount_str = amount_match.group(1)
-                
-                # Extract description (everything between date and amount or after date if ambiguous)
                 date_end = date_match.end()
-                amount_start = amount_match.start()
                 
-                if date_end < amount_start:
-                    description = line[date_end:amount_start].strip()
+                # Try to detect credit vs debit
+                # First, check if there are multiple amount matches (potential separate credit/debit columns)
+                debit_amount = 0.0
+                credit_amount = 0.0
+                description = ""
+                
+                if len(amount_matches) >= 2:
+                    # Multiple amounts - try to determine which is credit and which is debit
+                    amounts = [parse_amount_string(m.group(1)) for m in amount_matches]
+                    
+                    # Check if any amount is negative
+                    neg_amounts = [a for a in amounts if a < 0]
+                    pos_amounts = [a for a in amounts if a > 0]
+                    
+                    if neg_amounts:
+                        # Treat negative values as debits (make positive)
+                        debit_amount = abs(neg_amounts[0])
+                        # If we also have positive, use that as credit
+                        if pos_amounts:
+                            credit_amount = pos_amounts[0]
+                    elif len(amounts) >= 2:
+                        # If both are positive, assume first is debit, second is credit
+                        # This is a simplification and may need adjustment for specific banks
+                        debit_amount = amounts[0]
+                        credit_amount = amounts[1]
+                    else:
+                        # Only one positive amount, determine if it's credit or debit based on context
+                        amount = amounts[0]
+                        if "deposit" in line.lower() or "credit" in line.lower():
+                            credit_amount = amount
+                        else:
+                            debit_amount = amount
+                    
+                    # Extract description - everything between date and first amount
+                    first_amount_start = min(m.start() for m in amount_matches)
+                    if date_end < first_amount_start:
+                        description = line[date_end:first_amount_start].strip()
+                    else:
+                        description = line[date_end:].strip()
+                
                 else:
-                    # If amount comes before date (unusual), use rest of line
-                    description = line[date_end:].strip()
-                    if not description:  # If empty, try to use next line
-                        if i+1 < len(lines):
+                    # Just one amount - determine if it's credit or debit
+                    amount_str = amount_matches[0].group(1)
+                    amount = parse_amount_string(amount_str)
+                    
+                    # Extract description (everything between date and amount or after date)
+                    amount_start = amount_matches[0].start()
+                    
+                    if date_end < amount_start:
+                        description = line[date_end:amount_start].strip()
+                    else:
+                        description = line[date_end:].strip()
+                        if not description and i+1 < len(lines):
                             description = lines[i+1].strip()
+                    
+                    # Try to determine if credit or debit based on context words in description
+                    debit_words = ['payment', 'purchase', 'withdrawal', 'debit', 'paid', 'fee', 'transfer to']
+                    credit_words = ['deposit', 'credit', 'refund', 'transfer from', 'interest', 'salary']
+                    
+                    if amount < 0:
+                        # Negative amount is always debit
+                        debit_amount = abs(amount)
+                    elif any(word in description.lower() for word in debit_words):
+                        debit_amount = amount
+                    elif any(word in description.lower() for word in credit_words):
+                        credit_amount = amount
+                    else:
+                        # If we can't determine, use the sign
+                        if amount >= 0:
+                            credit_amount = amount
+                        else:
+                            debit_amount = abs(amount)
                 
                 # Clean up description
                 description = re.sub(r'\s+', ' ', description)
                 
+                # Calculate amount (Credit - Debit)
+                net_amount = credit_amount - debit_amount
+                
+                # Try to detect balance information
+                balance = None
+                # Look for a balance pattern at the end of the line
+                if running_balance is not None:
+                    balance = running_balance
+                else:
+                    # If multiple amounts and the last doesn't look like credit/debit, might be balance
+                    if len(amount_matches) >= 3:
+                        balance_candidate = parse_amount_string(amount_matches[-1].group(1))
+                        # If balance is much larger than transaction amount, likely a balance
+                        if abs(balance_candidate) > abs(net_amount) * 5:
+                            balance = balance_candidate
+                
                 # Add to transactions
-                transactions.append({
+                transaction = {
                     'Date': parse_date_string(date_str),
-                    'Amount': parse_amount_string(amount_str),
-                    'Description': description
-                })
+                    'Transaction Details': description,
+                    'Debit': debit_amount,
+                    'Credit': credit_amount,
+                    'Amount': net_amount
+                }
+                
+                if balance is not None:
+                    transaction['Balance'] = balance
+                
+                transactions.append(transaction)
     
     if transactions:
         df = pd.DataFrame(transactions)
         df['Time'] = df['Date'].astype(np.int64) // 10**9  # Convert to Unix timestamp
+        
+        # If no balance column but we have amounts, calculate running balance
+        if 'Balance' not in df.columns and 'Amount' in df.columns:
+            df['Balance'] = df['Amount'].cumsum()
+        
         return df
     else:
         return None
@@ -624,8 +834,25 @@ def display_extracted_data(df):
     """
     st.subheader("Extracted Transaction Data")
     
-    # Show a sample of the data
-    st.dataframe(df)
+    # Ensure we have the standard columns with proper defaults
+    standard_columns = ['Date', 'Transaction Details', 'Debit', 'Credit', 'Balance']
+    for col in standard_columns:
+        if col not in df.columns:
+            if col == 'Date':
+                df[col] = pd.to_datetime('today')
+            elif col in ['Debit', 'Credit', 'Balance']:
+                df[col] = 0.0
+            else:
+                df[col] = ""
+    
+    # Format the date for display
+    display_df = df.copy()
+    if 'Date' in display_df.columns:
+        display_df['Date'] = display_df['Date'].dt.strftime('%Y-%m-%d')
+    
+    # Show a clean display of the data with bank statement format
+    display_columns = [col for col in standard_columns if col in display_df.columns]
+    st.dataframe(display_df[display_columns])
     
     st.write("If the data doesn't look correct, you can adjust it below.")
     
@@ -644,42 +871,95 @@ def display_extracted_data(df):
         col1, col2 = st.columns(2)
         
         with col1:
-            # Date/Time mapping
+            # Date mapping
             if 'Date' in df.columns:
                 st.write("✅ Date column found")
-                time_col = 'Date'
             else:
-                time_col = st.selectbox(
+                date_options = [col for col in df.columns if 'date' in col.lower()]
+                date_index = 0
+                if date_options:
+                    date_index = list(df.columns).index(date_options[0])
+                
+                date_col = st.selectbox(
                     "Select the column containing dates:",
                     options=df.columns,
-                    index=list(df.columns).index('Time') if 'Time' in df.columns else 0
+                    index=date_index
                 )
-                if time_col != 'Time':
-                    col_map['Date'] = time_col
+                col_map['Date'] = date_col
             
-        with col2:
-            # Amount mapping
-            if 'Amount' in df.columns:
-                st.write("✅ Amount column found")
-                amount_col = 'Amount'
+            # Debit mapping
+            if 'Debit' in df.columns:
+                st.write("✅ Debit column found")
             else:
-                amount_col = st.selectbox(
-                    "Select the column containing transaction amounts:",
+                debit_options = [col for col in df.columns 
+                              if any(term in col.lower() for term in ['debit', 'payment', 'dr', 'withdraw', 'out'])]
+                debit_index = 0
+                if debit_options:
+                    debit_index = list(df.columns).index(debit_options[0])
+                elif 'Amount' in df.columns:  # Use Amount as fallback
+                    debit_index = list(df.columns).index('Amount')
+                
+                debit_col = st.selectbox(
+                    "Select the column containing debits/payments:",
                     options=df.columns,
-                    index=list(df.columns).index('Amount') if 'Amount' in df.columns else 0
+                    index=debit_index
                 )
-                if amount_col != 'Amount':
-                    col_map['Amount'] = amount_col
+                col_map['Debit'] = debit_col
         
-        # Description mapping
-        if 'Description' not in df.columns and len(df.columns) > 2:
-            desc_options = [col for col in df.columns if col not in [time_col, amount_col]]
-            if desc_options:
-                desc_col = st.selectbox(
-                    "Select the column containing transaction descriptions:",
-                    options=desc_options
+        with col2:
+            # Credit mapping
+            if 'Credit' in df.columns:
+                st.write("✅ Credit column found")
+            else:
+                credit_options = [col for col in df.columns 
+                               if any(term in col.lower() for term in ['credit', 'deposit', 'cr', 'in'])]
+                credit_index = 0
+                if credit_options:
+                    credit_index = list(df.columns).index(credit_options[0])
+                elif 'Amount' in df.columns and 'Debit' not in df.columns:  # If already using Amount for debit, don't use again
+                    credit_index = list(df.columns).index('Amount')
+                
+                credit_col = st.selectbox(
+                    "Select the column containing credits/deposits:",
+                    options=df.columns,
+                    index=credit_index
                 )
-                col_map['Description'] = desc_col
+                col_map['Credit'] = credit_col
+            
+            # Balance mapping  
+            if 'Balance' in df.columns:
+                st.write("✅ Balance column found")
+            else:
+                balance_options = [col for col in df.columns 
+                                if any(term in col.lower() for term in ['balance', 'bal', 'ending'])]
+                balance_index = 0
+                if balance_options:
+                    balance_index = list(df.columns).index(balance_options[0])
+                
+                # Only show if we found a likely balance column
+                if balance_options:
+                    balance_col = st.selectbox(
+                        "Select the column containing balance:",
+                        options=df.columns,
+                        index=balance_index
+                    )
+                    col_map['Balance'] = balance_col
+        
+        # Transaction Details mapping
+        if 'Transaction Details' not in df.columns:
+            if 'Description' in df.columns:
+                col_map['Transaction Details'] = 'Description'
+            else:
+                desc_options = [col for col in df.columns 
+                             if any(term in col.lower() for term in ['description', 'details', 'narration', 'transaction', 'particulars'])]
+                if desc_options:
+                    desc_index = list(df.columns).index(desc_options[0])
+                    desc_col = st.selectbox(
+                        "Select the column containing transaction details:",
+                        options=df.columns,
+                        index=desc_index
+                    )
+                    col_map['Transaction Details'] = desc_col
         
         # Apply column mappings if needed
         if col_map:
@@ -687,45 +967,128 @@ def display_extracted_data(df):
                 # Create a new DataFrame with mapped columns
                 mapped_df = df.copy()
                 
+                # Add mapped columns
                 for new_col, old_col in col_map.items():
                     if old_col in df.columns:
                         mapped_df[new_col] = df[old_col]
                 
-                # Ensure Time column exists
+                # Ensure Time column exists for internal processing
                 if 'Date' in mapped_df.columns and 'Time' not in mapped_df.columns:
                     mapped_df['Time'] = pd.to_datetime(mapped_df['Date']).astype(np.int64) // 10**9
                 
+                # If we have Amount but not separate Debit/Credit, try to split them
+                if 'Amount' in mapped_df.columns and (
+                    ('Debit' not in mapped_df.columns) or ('Credit' not in mapped_df.columns)
+                ):
+                    # Split Amount into Debit/Credit based on sign
+                    if 'Debit' not in mapped_df.columns:
+                        mapped_df['Debit'] = mapped_df['Amount'].apply(lambda x: abs(x) if x < 0 else 0)
+                    
+                    if 'Credit' not in mapped_df.columns:
+                        mapped_df['Credit'] = mapped_df['Amount'].apply(lambda x: x if x > 0 else 0)
+                
+                # If we have Debit/Credit but not Amount, calculate it
+                elif 'Debit' in mapped_df.columns and 'Credit' in mapped_df.columns and 'Amount' not in mapped_df.columns:
+                    mapped_df['Amount'] = mapped_df['Credit'] - mapped_df['Debit']
+                
                 df = mapped_df
                 st.success("Column mapping applied!")
-                st.dataframe(df)
+                
+                # Format the date for display
+                display_df = df.copy()
+                if 'Date' in display_df.columns:
+                    display_df['Date'] = display_df['Date'].dt.strftime('%Y-%m-%d')
+                
+                # Show updated data in bank statement format
+                display_columns = [col for col in standard_columns if col in display_df.columns]
+                st.dataframe(display_df[display_columns])
     
     with adjustment_tabs[1]:
         st.subheader("Edit Transactions")
         
         # Allow for filtering or deleting rows
         if st.checkbox("Enable row filtering/deletion"):
-            min_amount = float(df['Amount'].min()) if 'Amount' in df.columns else 0
-            max_amount = float(df['Amount'].max()) if 'Amount' in df.columns else 100
-            
-            # Add filters
-            amount_range = st.slider(
-                "Filter by amount range:",
-                min_value=min_amount,
-                max_value=max_amount,
-                value=(min_amount, max_amount)
+            # Create multi-column filters
+            filter_options = st.multiselect(
+                "Filter by:",
+                options=["Date Range", "Debit Amount", "Credit Amount", "Transaction Type"],
+                default=["Date Range"]
             )
             
-            # Apply filters
-            filtered_df = df
-            if 'Amount' in df.columns:
+            filtered_df = df.copy()
+            
+            # Date range filter
+            if "Date Range" in filter_options and 'Date' in df.columns:
+                min_date = df['Date'].min().date()
+                max_date = df['Date'].max().date()
+                date_range = st.date_input(
+                    "Select date range:",
+                    value=(min_date, max_date)
+                )
+                
+                if len(date_range) == 2:
+                    filtered_df = filtered_df[
+                        (filtered_df['Date'].dt.date >= date_range[0]) &
+                        (filtered_df['Date'].dt.date <= date_range[1])
+                    ]
+            
+            # Debit amount filter
+            if "Debit Amount" in filter_options and 'Debit' in df.columns:
+                min_debit = float(df['Debit'].min())
+                max_debit = float(df['Debit'].max()) if max_debit > min_debit else min_debit + 100
+                debit_range = st.slider(
+                    "Filter by debit amount:",
+                    min_value=min_debit,
+                    max_value=max_debit,
+                    value=(min_debit, max_debit)
+                )
+                
                 filtered_df = filtered_df[
-                    (filtered_df['Amount'] >= amount_range[0]) &
-                    (filtered_df['Amount'] <= amount_range[1])
+                    (filtered_df['Debit'] >= debit_range[0]) &
+                    (filtered_df['Debit'] <= debit_range[1])
                 ]
+            
+            # Credit amount filter
+            if "Credit Amount" in filter_options and 'Credit' in df.columns:
+                min_credit = float(df['Credit'].min())
+                max_credit = float(df['Credit'].max()) if max_credit > min_credit else min_credit + 100
+                credit_range = st.slider(
+                    "Filter by credit amount:",
+                    min_value=min_credit,
+                    max_value=max_credit,
+                    value=(min_credit, max_credit)
+                )
+                
+                filtered_df = filtered_df[
+                    (filtered_df['Credit'] >= credit_range[0]) &
+                    (filtered_df['Credit'] <= credit_range[1])
+                ]
+            
+            # Transaction type filter 
+            if "Transaction Type" in filter_options:
+                if 'Debit' in df.columns and 'Credit' in df.columns:
+                    transaction_types = []
+                    if st.checkbox("Show deposits/credits", value=True):
+                        transaction_types.append("Credit")
+                    if st.checkbox("Show withdrawals/debits", value=True):
+                        transaction_types.append("Debit")
+                    
+                    if "Credit" in transaction_types and "Debit" not in transaction_types:
+                        filtered_df = filtered_df[filtered_df['Credit'] > 0]
+                    elif "Debit" in transaction_types and "Credit" not in transaction_types:
+                        filtered_df = filtered_df[filtered_df['Debit'] > 0]
             
             # Show filtered data
             st.write(f"Showing {len(filtered_df)} of {len(df)} transactions")
-            st.dataframe(filtered_df)
+            
+            # Format the date for display
+            display_filtered = filtered_df.copy()
+            if 'Date' in display_filtered.columns:
+                display_filtered['Date'] = display_filtered['Date'].dt.strftime('%Y-%m-%d')
+            
+            # Display in bank statement format  
+            display_columns = [col for col in standard_columns if col in display_filtered.columns]
+            st.dataframe(display_filtered[display_columns])
             
             # Delete filtered rows
             if st.button("Delete filtered transactions"):
@@ -733,31 +1096,60 @@ def display_extracted_data(df):
                 indices_to_delete = filtered_df.index
                 df = df.drop(indices_to_delete).reset_index(drop=True)
                 st.success(f"Deleted {len(indices_to_delete)} transactions")
-                st.dataframe(df)
+                
+                # Display updated data
+                display_df = df.copy()
+                if 'Date' in display_df.columns:
+                    display_df['Date'] = display_df['Date'].dt.strftime('%Y-%m-%d')
+                st.dataframe(display_df[display_columns])
     
     with adjustment_tabs[2]:
         st.subheader("Add Transaction")
         
-        # Add a new transaction manually
+        # Add a new transaction with separate debit/credit
         with st.form("add_transaction_form"):
             col1, col2 = st.columns(2)
             
             with col1:
                 new_date = st.date_input("Date", value=pd.to_datetime('today'))
+                
+                # Use radio to select if it's a credit or debit
+                transaction_type = st.radio(
+                    "Transaction Type",
+                    ["Debit (Payment/Withdrawal)", "Credit (Deposit/Income)"]
+                )
             
             with col2:
-                new_amount = st.number_input("Amount", format="%.2f")
+                # Just ask for a positive amount that we'll interpret based on type
+                new_amount = st.number_input("Amount (positive value)", 
+                                           min_value=0.0, value=0.0, format="%.2f")
+                
+                # Optional balance field
+                new_balance = st.number_input("Balance (optional)", 
+                                            value=0.0, format="%.2f")
             
-            new_description = st.text_input("Description")
+            # Transaction details
+            new_details = st.text_input("Transaction Details")
             
             submit_button = st.form_submit_button("Add Transaction")
             if submit_button:
+                # Create the transaction based on the type
                 new_row = {
                     'Date': pd.to_datetime(new_date),
                     'Time': pd.to_datetime(new_date).timestamp(),
-                    'Amount': new_amount,
-                    'Description': new_description
+                    'Transaction Details': new_details,
+                    'Balance': new_balance
                 }
+                
+                # Set debit/credit based on transaction type
+                if transaction_type.startswith("Debit"):
+                    new_row['Debit'] = new_amount
+                    new_row['Credit'] = 0.0
+                    new_row['Amount'] = -new_amount  # Negative for debits
+                else:  # Credit
+                    new_row['Debit'] = 0.0
+                    new_row['Credit'] = new_amount
+                    new_row['Amount'] = new_amount  # Positive for credits
                 
                 # Add any additional columns from original df with empty values
                 for col in df.columns:
@@ -766,16 +1158,32 @@ def display_extracted_data(df):
                 
                 # Append the new row
                 df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+                
+                # Sort by date
+                if 'Date' in df.columns:
+                    df = df.sort_values('Date').reset_index(drop=True)
+                
                 st.success("Transaction added!")
-                st.dataframe(df)
+                
+                # Display updated data
+                display_df = df.copy()
+                if 'Date' in display_df.columns:
+                    display_df['Date'] = display_df['Date'].dt.strftime('%Y-%m-%d')
+                
+                display_columns = [col for col in standard_columns if col in display_df.columns]
+                st.dataframe(display_df[display_columns])
     
     # Final data format check
     if 'Time' not in df.columns and 'Date' in df.columns:
         df['Time'] = pd.to_datetime(df['Date']).astype(np.int64) // 10**9
     
     if 'Amount' not in df.columns:
-        st.error("Amount column is required. Please map or add it.")
-        df['Amount'] = 0.0
+        # Try to calculate Amount from Debit/Credit
+        if 'Debit' in df.columns and 'Credit' in df.columns:
+            df['Amount'] = df['Credit'] - df['Debit']
+        else:
+            st.error("Amount column is required. Please map or add it.")
+            df['Amount'] = 0.0
     
     # Convert columns to the right types
     if 'Time' in df.columns and df['Time'].dtype != 'float64':
@@ -792,11 +1200,25 @@ def display_extracted_data(df):
             st.warning("Could not convert Amount to numeric format. Using zeros.")
             df['Amount'] = 0.0
     
+    # Show final data for analysis
     st.subheader("Final Data for Analysis")
-    st.dataframe(df[['Time', 'Amount']])
+    final_display = df.copy()
     
-    # Export to CSV option
-    if st.button("Export raw data to CSV"):
+    # Format date for display
+    if 'Date' in final_display.columns:
+        final_display['Date'] = final_display['Date'].dt.strftime('%Y-%m-%d')
+    
+    # Calculate display columns - prioritize the bank statement format
+    display_columns = [col for col in standard_columns if col in final_display.columns]
+    st.dataframe(final_display[display_columns])
+    
+    # Export options
+    st.subheader("Export Options")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        # Download processed data
         csv = df.to_csv(index=False)
         st.download_button(
             "Download CSV",
@@ -804,5 +1226,17 @@ def display_extracted_data(df):
             file_name="extracted_transactions.csv",
             mime="text/csv"
         )
+    
+    with col2:
+        # Download raw data for debugging
+        if st.checkbox("Show all columns (raw data)"):
+            st.dataframe(df)
+            raw_csv = df.to_csv(index=False)
+            st.download_button(
+                "Download Raw Data (All Columns)",
+                data=raw_csv,
+                file_name="raw_transactions_data.csv",
+                mime="text/csv"
+            )
     
     return df
