@@ -1,4 +1,3 @@
-
 from auth import check_password, create_user, get_user_id, is_valid_email, is_valid_password
 
 import os
